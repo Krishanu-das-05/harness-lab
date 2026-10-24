@@ -184,8 +184,8 @@ class ReplayReport:
     replay_run_id: str | None
     ok: bool
     problems: list[str]
-    divergences: list[dict[str, Any]]
     stop_reason: str | None = None
+    passed: bool | None = None
 
 
 def config_from_header(header: dict[str, Any]) -> HarnessConfig:
@@ -204,17 +204,20 @@ def config_from_header(header: dict[str, Any]) -> HarnessConfig:
     return config
 
 
-def replay_run(engine: Engine, run_id: str, *, strict: bool = True) -> ReplayReport:
-    """Re-execute a recorded run with recorded model responses (zero quota)."""
-    run = queries.get_run(engine, run_id)
+def replay_run(engine: Engine, run_id: str) -> ReplayReport:
+    """Re-execute a recorded run with recorded model responses: no model, no network.
+
+    Identical means: every recorded model call consumed with a matching request, and the
+    same ordered event signature (which includes the stop reason and checker verdict).
+    """
     header = queries.run_header(engine, run_id)
-    if run is None or header is None:
+    if header is None:
         raise ValueError(f"unknown run or missing header: {run_id}")
     config = config_from_header(header)
     task = load_task(header["task_id"])
     if task.spec_hash != header["task_spec_hash"]:
         raise ReplayMismatch("task fixture or checker changed since recording (spec_hash differs)")
-    replayer = Replayer(queries.recorded_model_calls(engine, run_id), strict=strict)
+    replayer = Replayer(queries.recorded_model_calls(engine, run_id))
     observed: list[str] = []
     try:
         result = execute_run(
@@ -223,22 +226,20 @@ def replay_run(engine: Engine, run_id: str, *, strict: bool = True) -> ReplayRep
             observers=[lambda e: observed.append(e["run_id"])],
         )
     except ReplayError as exc:
-        replay_id = observed[0] if observed else None
-        return ReplayReport(run_id, replay_id, False, [str(exc)], replayer.divergences)
+        return ReplayReport(run_id, observed[0] if observed else None, False, [str(exc)])
     problems: list[str] = []
     if replayer.remaining:
         problems.append(f"{replayer.remaining} recorded model call(s) were not consumed")
-    if result.stop_reason != run.stop_reason:
-        problems.append(f"stop reason differs: recorded {run.stop_reason}, "
-                        f"replayed {result.stop_reason}")
-    if result.passed != run.checker_passed:
-        problems.append("checker verdict differs")
-    if queries.tool_trace(engine, run_id) != queries.tool_trace(engine, result.run_id):
-        problems.append("tool call trace differs (name/decision/status/result hash)")
-    if replayer.divergences:
-        problems.append(f"{len(replayer.divergences)} request divergence(s)")
-    return ReplayReport(run_id, result.run_id, not problems, problems, replayer.divergences,
-                        result.stop_reason.value)
+    recorded = queries.event_signature(engine, run_id)
+    replayed = queries.event_signature(engine, result.run_id)
+    if recorded != replayed:
+        i = next((i for i, (a, b) in enumerate(zip(recorded, replayed, strict=False)) if a != b),
+                 min(len(recorded), len(replayed)))
+        rec = recorded[i] if i < len(recorded) else "<missing>"
+        rep = replayed[i] if i < len(replayed) else "<missing>"
+        problems.append(f"event #{i} differs: recorded {rec} / replayed {rep}")
+    return ReplayReport(run_id, result.run_id, not problems, problems,
+                        result.stop_reason.value, result.passed)
 
 
 def run_series(

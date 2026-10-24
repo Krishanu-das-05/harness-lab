@@ -1,9 +1,8 @@
-"""Replay backend: serves recorded responses in order and detects divergence per call."""
+"""Replay backend: serves recorded responses in order; any mismatch raises immediately."""
 
 from __future__ import annotations
 
 import difflib
-from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -22,10 +21,11 @@ class RecordedCall:
     http_status: int | None
     error_message: str | None
     response_json: dict[str, Any] | None
+    retry_after_s: float | None = None
 
 
 def describe_divergence(
-    recorded: dict[str, Any], actual: dict[str, Any], call_index: int
+    recorded: dict[str, Any], actual: dict[str, Any], call_index: int, seq: int
 ) -> dict[str, Any]:
     rec_msgs = recorded.get("messages", [])
     act_msgs = actual.get("messages", [])
@@ -37,13 +37,13 @@ def describe_divergence(
         ),
         None,
     )
-    detail: dict[str, Any] = {"call_index": call_index, "first_differing_message": first}
+    detail: dict[str, Any] = {"call_index": call_index, "recorded_seq": seq,
+                              "first_differing_message": first}
     if first is None:
-        keys = sorted(
+        detail["differing_keys"] = sorted(
             k for k in set(recorded) | set(actual)
             if k != "messages" and recorded.get(k) != actual.get(k)
         )
-        detail["differing_keys"] = keys
         return detail
     rec = canonical_json(rec_msgs[first]) if first < len(rec_msgs) else "<missing>"
     act = canonical_json(act_msgs[first]) if first < len(act_msgs) else "<missing>"
@@ -57,18 +57,11 @@ def describe_divergence(
 
 
 class Replayer:
-    def __init__(
-        self,
-        calls: list[RecordedCall],
-        *,
-        strict: bool = True,
-        on_divergence: Callable[[dict[str, Any]], None] | None = None,
-    ) -> None:
+    """Never returns a recording for a request that doesn't match it."""
+
+    def __init__(self, calls: list[RecordedCall]) -> None:
         self.calls = sorted(calls, key=lambda c: c.seq)
-        self.strict = strict
-        self.on_divergence = on_divergence
         self.i = 0
-        self.divergences: list[dict[str, Any]] = []
 
     @property
     def remaining(self) -> int:
@@ -80,19 +73,14 @@ class Replayer:
                 f"harness requested model call #{self.i} but only {len(self.calls)} were recorded"
             )
         rec = self.calls[self.i]
-        index = self.i
-        self.i += 1
         if req.hash() != rec.request_hash:
-            detail = describe_divergence(rec.request_json, req.body(), index)
-            self.divergences.append(detail)
-            if self.strict:
-                raise ReplayDivergence(detail)
-            if self.on_divergence:
-                self.on_divergence(detail)
+            raise ReplayDivergence(describe_divergence(rec.request_json, req.body(), self.i,
+                                                       rec.seq))
+        self.i += 1
         if rec.status != "ok":
             raise ModelCallError(
                 rec.status, rec.error_message or "", http_status=rec.http_status,
-                body=rec.response_json,
+                retry_after=rec.retry_after_s, body=rec.response_json,
             )
         if rec.response_json is None:
             raise ModelCallError("transport_error", "recorded response missing")

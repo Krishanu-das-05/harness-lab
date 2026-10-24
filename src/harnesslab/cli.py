@@ -238,23 +238,40 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 def cmd_replay(args: argparse.Namespace) -> int:
+    from harnesslab.errors import ReplayMismatch
     from harnesslab.harness import replay_run
     from harnesslab.runlog import queries
 
     engine = _engine()
-    run = queries.find_run(engine, args.run_id)
-    if run is None:
-        print(f"no unique run matches {args.run_id!r}")
+    ids = []
+    for prefix in args.run_ids:
+        run = queries.find_run(engine, prefix)
+        if run is None:
+            print(f"no unique run matches {prefix!r}")
+            return 2
+        ids.append(run.run_id)
+    if args.eval:
+        ids += [r.run_id for r in queries.list_runs(engine, args.eval, limit=1000)
+                if r.mode == "record" and r.status == "completed" and not r.superseded]
+    if not ids:
+        print("nothing to replay (give run ids or --eval)")
         return 2
-    report = replay_run(engine, run.run_id, strict=not args.warn)
-    status = "OK" if report.ok else "DIVERGED"
-    print(f"replay {status}: original {run.run_id} -> replay {report.replay_run_id} "
-          f"stop={report.stop_reason} divergences={len(report.divergences)}")
-    for problem in report.problems:
-        print(f"  - {problem}")
-    for d in report.divergences[:3]:
-        print(json.dumps(d, indent=2)[:2000])
-    return 0 if report.ok else 1
+    failed = 0
+    for run_id in ids:
+        try:
+            report = replay_run(engine, run_id)
+        except ReplayMismatch as exc:
+            failed += 1
+            print(f"replay REFUSED {run_id[:12]}: {exc}")
+            continue
+        failed += 0 if report.ok else 1
+        print(f"replay {'OK' if report.ok else 'DIVERGED'} {run_id[:12]} -> "
+              f"{(report.replay_run_id or '-')[:12]} passed={report.passed} "
+              f"stop={report.stop_reason}")
+        for problem in report.problems:
+            print(f"  - {problem}")
+    print(f"{len(ids) - failed}/{len(ids)} replayed identically")
+    return 1 if failed else 0
 
 
 def _short(value: Any, n: int = 160) -> str:
@@ -361,8 +378,8 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--reserve", type=int, default=5, help="free requests to keep in reserve")
     r.set_defaults(fn=cmd_run)
     rp = sub.add_parser("replay", help="re-execute a recorded run without calling the model")
-    rp.add_argument("run_id")
-    rp.add_argument("--warn", action="store_true", help="log divergences instead of stopping")
+    rp.add_argument("run_ids", nargs="*", help="run ids or unique prefixes")
+    rp.add_argument("--eval", help="replay every completed recorded run of this eval")
     rp.set_defaults(fn=cmd_replay)
     s = sub.add_parser("show", help="print a run timeline")
     s.add_argument("run_id")

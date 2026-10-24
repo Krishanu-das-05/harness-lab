@@ -18,6 +18,7 @@ from harnesslab.runlog.schema import (
     TaskRow,
     ToolCallRow,
 )
+from harnesslab.types import canonical_json, sha256_hex
 
 if TYPE_CHECKING:
     from harnesslab.config import HarnessConfig
@@ -83,18 +84,34 @@ def recorded_model_calls(engine: Engine, run_id: str) -> list[RecordedCall]:
                 seq=r.seq, attempt=r.attempt, request_hash=r.request_hash,
                 request_json=r.request_json, status=r.status, http_status=r.http_status,
                 error_message=r.error_message, response_json=r.response_json,
+                retry_after_s=r.retry_after_s,
             )
             for r in rows
         ]
 
 
-def tool_trace(engine: Engine, run_id: str) -> list[tuple[str, str, str, str]]:
-    """(tool_name, decision, status, result_hash) in seq order: compared during replay."""
+HEADER_FIELDS_ALLOWED_TO_DIFFER = {"mode", "git_sha", "harness_version"}
+
+
+def event_signature(engine: Engine, run_id: str) -> list[tuple[Any, ...]]:
+    """The run's ordered event sequence, minus things that legitimately differ on replay
+    (timings, run ids, mode/git sha in the header, checker pytest output)."""
     with Session(engine) as s:
-        rows = s.scalars(
-            select(ToolCallRow).where(ToolCallRow.run_id == run_id).order_by(ToolCallRow.seq)
-        ).all()
-        return [(r.tool_name, r.decision, r.status, r.result_hash) for r in rows]
+        items: list[tuple[int, tuple[Any, ...]]] = []
+        for m in s.scalars(select(ModelCallRow).where(ModelCallRow.run_id == run_id)):
+            response = sha256_hex(canonical_json(m.response_json)) if m.response_json else None
+            items.append((m.seq, ("model_call", m.purpose, m.status, m.request_hash, response)))
+        for t in s.scalars(select(ToolCallRow).where(ToolCallRow.run_id == run_id)):
+            items.append((t.seq, ("tool_call", t.tool_call_id, t.tool_name, t.decision,
+                                  t.status, t.result_hash)))
+        for e in s.scalars(select(EventRow).where(EventRow.run_id == run_id)):
+            p = e.payload_json
+            if e.kind == "run_started":
+                p = {k: v for k, v in p.items() if k not in HEADER_FIELDS_ALLOWED_TO_DIFFER}
+            elif e.kind == "checker":
+                p = {"passed": p["passed"], "subchecks": p["subchecks"]}
+            items.append((e.seq, (e.kind, canonical_json(p))))
+        return [sig for _, sig in sorted(items, key=lambda i: i[0])]
 
 
 def run_header(engine: Engine, run_id: str) -> dict[str, Any] | None:

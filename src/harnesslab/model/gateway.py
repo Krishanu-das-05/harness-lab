@@ -41,7 +41,7 @@ class ModelGateway:
                     error=err, attempt=attempt, latency_ms=latency, est_prompt_tokens=est,
                 )
                 if err.kind == "rate_limited" and attempt < MAX_RATE_LIMIT_RETRIES:
-                    wait = min(err.retry_after or 15.0 * (attempt + 1), 60.0)
+                    wait = float(min(err.retry_after or 15.0 * (attempt + 1), 60.0))
                     self.logger.event("infra_retry", {"wait_s": wait, "attempt": attempt})
                     self.clock.sleep(wait)
                     attempt += 1

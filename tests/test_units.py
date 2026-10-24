@@ -116,16 +116,15 @@ def _recorded(req: ModelRequest, status="ok", response=None) -> RecordedCall:
                         response or reply(content="hi"))
 
 
-def test_replayer_strict_warn_exhausted():
+def test_replayer_matches_raises_on_divergence_and_exhaustion():
     req = ModelRequest("m", [{"role": "user", "content": "hi"}])
     other = ModelRequest("m", [{"role": "user", "content": "changed"}])
     assert Replayer([_recorded(req)]).send(req).content == "hi"
-    with pytest.raises(ReplayDivergence) as exc:
-        Replayer([_recorded(req)]).send(other)
-    assert exc.value.detail["first_differing_message"] == 0
-    seen = []
-    warn = Replayer([_recorded(req)], strict=False, on_divergence=seen.append)
-    assert warn.send(other).content == "hi" and len(seen) == 1
+    replayer = Replayer([_recorded(req)])
+    with pytest.raises(ReplayDivergence, match="replay divergence at model call #0") as exc:
+        replayer.send(other)
+    assert exc.value.detail["first_differing_message"] == 0 and "diff" in exc.value.detail
+    assert replayer.remaining == 1, "a diverging request never consumes the recording"
     with pytest.raises(ReplayExhausted):
         Replayer([]).send(req)
 

@@ -53,7 +53,11 @@ class ReplayError(Exception):
 
 class ReplayDivergence(ReplayError):
     def __init__(self, detail: dict[str, Any]) -> None:
-        super().__init__(f"replay diverged at model call #{detail.get('call_index')}")
+        super().__init__(
+            f"replay divergence at model call #{detail.get('call_index')} "
+            f"(recorded seq {detail.get('recorded_seq')}): the harness built a different "
+            f"request; first differing message index {detail.get('first_differing_message')}"
+        )
         self.detail = detail
 
 

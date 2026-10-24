@@ -25,7 +25,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 def new_id() -> str:
@@ -162,6 +162,7 @@ class ModelCallRow(Base):
     status: Mapped[str] = mapped_column(String(24))
     http_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    retry_after_s: Mapped[float | None] = mapped_column(Float, nullable=True)
     provider_returned: Mapped[str | None] = mapped_column(String(64), nullable=True)
     model_returned: Mapped[str | None] = mapped_column(String(128), nullable=True)
     finish_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)

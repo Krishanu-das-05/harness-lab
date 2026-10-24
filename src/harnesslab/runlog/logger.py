@@ -117,6 +117,7 @@ class RunLogger:
             row.status = error.kind
             row.http_status = error.http_status
             row.error_message = error.message
+            row.retry_after_s = error.retry_after
             row.response_json = error.body
             payload = {"purpose": purpose, "status": error.kind, "error": error.message,
                        "http_status": error.http_status, "latency_ms": latency_ms}

@@ -8,7 +8,7 @@ from harnesslab.errors import ModelCallError, ReplayMismatch
 from harnesslab.harness import execute_run, replay_run, run_series
 from harnesslab.model.scripted import ScriptedModel, StatelessScript, reply, script
 from harnesslab.runlog import queries
-from harnesslab.runlog.schema import EventRow, ModelCallRow
+from harnesslab.runlog.schema import EventRow, ModelCallRow, ToolCallRow
 from harnesslab.state import StopReason
 from harnesslab.taskspec import load_task
 from tests.conftest import scripted_config
@@ -27,8 +27,8 @@ def test_oracle_passes_and_replays_identically(engine, config, task_id):
     assert result.stop_reason == StopReason.FINAL_ANSWER
     report = replay_run(engine, result.run_id)
     assert report.ok, report.problems
-    assert report.stop_reason == "final_answer"
-    assert queries.tool_trace(engine, result.run_id) == queries.tool_trace(
+    assert (report.stop_reason, report.passed) == ("final_answer", True)
+    assert queries.event_signature(engine, result.run_id) == queries.event_signature(
         engine, report.replay_run_id)
 
 
@@ -126,17 +126,50 @@ def test_tool_outside_toolset_and_escape_rejected(engine, config):
     assert "not allowed" in calls[1]["result"]
 
 
-def test_replay_detects_divergence(engine, config):
+def test_replay_divergence_raises_clear_error(engine, config):
     result = run(engine, config, "T02", ORACLES["T02"])
     with Session(engine) as s:
         s.execute(update(ModelCallRow).where(ModelCallRow.run_id == result.run_id,
                                              ModelCallRow.seq > 3).values(request_hash="x"))
         s.commit()
-    strict = replay_run(engine, result.run_id)
-    assert not strict.ok and strict.divergences
-    assert "first_differing_message" in strict.divergences[0]
-    warn = replay_run(engine, result.run_id, strict=False)
-    assert not warn.ok and warn.stop_reason == "final_answer" and len(warn.divergences) == 2
+    report = replay_run(engine, result.run_id)
+    assert not report.ok
+    assert "replay divergence at model call #1" in report.problems[0]
+    assert "different request" in report.problems[0]
+
+
+def test_replay_detects_tool_output_drift(engine, config):
+    result = run(engine, config, "T02", ORACLES["T02"])
+    with Session(engine) as s:
+        row = s.query(ToolCallRow).filter_by(run_id=result.run_id).order_by(ToolCallRow.seq)
+        row.first().result_hash = "0" * 64  # pretend the recorded tool output was different
+        s.commit()
+    report = replay_run(engine, result.run_id)
+    assert not report.ok and "differs" in report.problems[0] and "tool_call" in report.problems[0]
+
+
+def test_replay_uses_no_network(engine, config, monkeypatch):
+    import socket
+
+    import httpx
+
+    from harnesslab.model.http_chat import HttpChatClient
+
+    recorded = [run(engine, config, t, ORACLES[t]).run_id for t in sorted(ORACLES)]
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("network used during replay")
+
+    for target, name in [(socket.socket, "connect"), (socket.socket, "connect_ex"),
+                         (socket, "create_connection"), (socket, "getaddrinfo"),
+                         (httpx.Client, "__init__"), (httpx.AsyncClient, "__init__"),
+                         (HttpChatClient, "__init__")]:
+        monkeypatch.setattr(target, name, forbidden)
+    with pytest.raises(AssertionError, match="network used"):
+        httpx.get("https://openrouter.ai")  # the tripwire is live
+    for run_id in recorded:
+        report = replay_run(engine, run_id)
+        assert report.ok, report.problems
 
 
 def _tamper_header(engine, run_id, **changes):
