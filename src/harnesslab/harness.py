@@ -21,6 +21,7 @@ from harnesslab.model.gateway import ModelGateway
 from harnesslab.model.pricing import notional_cost
 from harnesslab.model.providers import get_provider
 from harnesslab.model.replayer import Replayer
+from harnesslab.promptlib import prompts_digest
 from harnesslab.registry import build_policies
 from harnesslab.runlog import queries
 from harnesslab.runlog.logger import Observer, RunLogger
@@ -76,6 +77,30 @@ def _final_diff(task: TaskSpec, sandbox: Sandbox) -> str:
     return "".join(chunks)[:MAX_DIFF_CHARS]
 
 
+HEADER_FORMAT = "harnesslab.run/1"
+
+
+def build_header(task: TaskSpec, config: HarnessConfig, seed: int, mode: str) -> dict[str, Any]:
+    """Everything needed to rebuild the run for replay. Logged as the `run_started` event."""
+    return {
+        "format": HEADER_FORMAT,
+        "task_id": task.id,
+        "task_spec_hash": task.spec_hash,
+        "config_id": config.config_id,
+        "config_name": config.name,
+        "provider": config.provider,
+        "model": config.model,
+        "prompt_version": config.prompt_version,
+        "prompts_digest": config.prompts_digest,
+        "knobs": config.knobs.model_dump(),
+        "params": config.params.model_dump(),
+        "seed": seed,
+        "harness_version": __version__,
+        "git_sha": git_sha(),
+        "mode": mode,
+    }
+
+
 def execute_run(
     task: TaskSpec,
     config: HarnessConfig,
@@ -105,14 +130,13 @@ def execute_run(
     run_id = new_id()
     logger = RunLogger(engine, run_id, observers)
     sandbox = Sandbox.create(task.workspace_dir)
+    header = build_header(task, config, seed, mode)
     logger.start(
         eval_id=eval_id, config_id=config_id, task_id=task.id, task_spec_hash=task.spec_hash,
         repeat_idx=repeat_idx, seed=seed, mode=mode, origin=origin, replay_of_run_id=replay_of,
-        harness_version=__version__, git_sha=git_sha(),
+        harness_version=__version__, git_sha=header["git_sha"],
     )
-    logger.event("run_started", {"task": task.id, "config_id": config_id,
-                                 "knobs": config.knobs.model_dump(), "model": config.model,
-                                 "provider": config.provider, "mode": mode})
+    logger.event("run_started", header)
     try:
         ctx = RunContext(
             config=config, task=task, sandbox=sandbox, logger=logger,
@@ -164,33 +188,38 @@ class ReplayReport:
     stop_reason: str | None = None
 
 
-def config_from_row(row: Any) -> HarnessConfig:
-    return HarnessConfig(
-        name=row.name, provider=row.provider, model=row.model_id,
-        prompt_version=row.prompt_version, role=row.role,
-        knobs=Knobs(**row.knobs_json), params=Params(**row.params_json),
+def config_from_header(header: dict[str, Any]) -> HarnessConfig:
+    """Rebuild the exact config from a recording header, refusing if prompts changed."""
+    if header.get("format") != HEADER_FORMAT:
+        raise ReplayMismatch(f"unsupported recording format: {header.get('format')}")
+    if prompts_digest(header["prompt_version"]) != header["prompts_digest"]:
+        raise ReplayMismatch("prompt files changed since recording (prompts_digest differs)")
+    config = HarnessConfig(
+        name=header["config_name"], provider=header["provider"], model=header["model"],
+        prompt_version=header["prompt_version"], knobs=Knobs(**header["knobs"]),
+        params=Params(**header["params"]),
     )
+    if config.config_id != header["config_id"]:
+        raise ReplayMismatch("config differs from the recording (config_id differs)")
+    return config
 
 
 def replay_run(engine: Engine, run_id: str, *, strict: bool = True) -> ReplayReport:
     """Re-execute a recorded run with recorded model responses (zero quota)."""
     run = queries.get_run(engine, run_id)
-    if run is None:
-        raise ValueError(f"unknown run: {run_id}")
-    row = queries.get_config_row(engine, run.config_id)
-    assert row is not None
-    config = config_from_row(row)
-    if config.config_id != run.config_id:
-        raise ReplayMismatch("config or prompts changed since recording (config_id differs)")
-    task = load_task(run.task_id)
-    if task.spec_hash != run.task_spec_hash:
+    header = queries.run_header(engine, run_id)
+    if run is None or header is None:
+        raise ValueError(f"unknown run or missing header: {run_id}")
+    config = config_from_header(header)
+    task = load_task(header["task_id"])
+    if task.spec_hash != header["task_spec_hash"]:
         raise ReplayMismatch("task fixture or checker changed since recording (spec_hash differs)")
     replayer = Replayer(queries.recorded_model_calls(engine, run_id), strict=strict)
     observed: list[str] = []
     try:
         result = execute_run(
             task, config, engine=engine, backend=replayer, mode="replay_model",
-            origin="replay_check", seed=run.seed, replay_of=run_id, clock=FakeClock(),
+            origin="replay_check", seed=header["seed"], replay_of=run_id, clock=FakeClock(),
             observers=[lambda e: observed.append(e["run_id"])],
         )
     except ReplayError as exc:

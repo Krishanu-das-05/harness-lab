@@ -97,6 +97,35 @@ def tool_trace(engine: Engine, run_id: str) -> list[tuple[str, str, str, str]]:
         return [(r.tool_name, r.decision, r.status, r.result_hash) for r in rows]
 
 
+def run_header(engine: Engine, run_id: str) -> dict[str, Any] | None:
+    """The recording header: payload of the run's first event (`run_started`)."""
+    with Session(engine) as s:
+        row = s.scalars(select(EventRow).where(EventRow.run_id == run_id,
+                                               EventRow.kind == "run_started")).first()
+        return dict(row.payload_json) if row else None
+
+
+def _row_dict(row: Any) -> dict[str, Any]:
+    return {c.key: getattr(row, c.key) for c in row.__table__.columns}
+
+
+def dump_run(engine: Engine, run_id: str) -> dict[str, Any]:
+    """Everything recorded for one run, as plain data (used by the secret scan test)."""
+    with Session(engine) as s:
+        def rows(model: Any) -> list[dict[str, Any]]:
+            q = select(model).where(model.run_id == run_id)
+            return [_row_dict(r) for r in s.scalars(q)]
+
+        run = s.get(RunRow, run_id)
+        return {
+            "run": _row_dict(run) if run else None,
+            "model_calls": rows(ModelCallRow),
+            "tool_calls": rows(ToolCallRow),
+            "events": rows(EventRow),
+            "artifacts": rows(ArtifactRow),
+        }
+
+
 def timeline(engine: Engine, run_id: str) -> list[dict[str, Any]]:
     with Session(engine) as s:
         items: list[dict[str, Any]] = []

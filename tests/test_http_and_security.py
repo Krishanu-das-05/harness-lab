@@ -61,6 +61,43 @@ def test_client_error_classification(status, body, kind):
     assert FAKE_KEY not in str(exc.value)
 
 
+def test_recordings_contain_no_keys(engine):
+    """Record through the real HttpChatClient (mock transport) and scan everything stored."""
+    from harnesslab.clock import FakeClock
+    from harnesslab.config import HarnessConfig
+    from harnesslab.harness import execute_run
+    from harnesslab.runlog.queries import dump_run
+    from harnesslab.taskspec import load_task
+    from tests.conftest import scripted_config
+    from tests.oracles import ORACLES
+
+    key = "sk-or-v1-" + "f00d" * 16  # assembled at runtime: no literal key in the repo
+    seen_auth: list[str] = []
+    rate_limited_once: list[bool] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_auth.append(request.headers["authorization"])
+        if not rate_limited_once:
+            rate_limited_once.append(True)
+            return httpx.Response(429, headers={"retry-after": "1"},
+                                  json={"error": {"message": "Rate limit exceeded, slow down"}})
+        turn = sum(m["role"] == "assistant" for m in json.loads(request.content)["messages"])
+        return httpx.Response(200, json=ORACLES["T02"][turn])
+
+    client = HttpChatClient(get_provider("openrouter"), "x/y:free", api_key=key,
+                            transport=httpx.MockTransport(handler))
+    config = HarnessConfig(**{**scripted_config().model_dump(), "provider": "openrouter",
+                              "model": "x/y:free"})
+    result = execute_run(load_task("T02"), config, engine=engine, backend=client,
+                         mode="record", clock=FakeClock())
+    assert result.passed and seen_auth and all(a == f"Bearer {key}" for a in seen_auth)
+    blob = json.dumps(dump_run(engine, result.run_id), default=str)
+    assert '"status": "rate_limited"' in blob, "error attempt is part of the recording"
+    assert key not in blob
+    assert "bearer" not in blob.lower() and "authorization" not in blob.lower()
+    assert scan_text(blob) == []
+
+
 def test_client_refuses_paid_models():
     with pytest.raises(ValueError):
         HttpChatClient(get_provider("openrouter"), "openai/gpt-4o", api_key=FAKE_KEY)

@@ -8,7 +8,7 @@ from harnesslab.errors import ModelCallError, ReplayMismatch
 from harnesslab.harness import execute_run, replay_run, run_series
 from harnesslab.model.scripted import ScriptedModel, StatelessScript, reply, script
 from harnesslab.runlog import queries
-from harnesslab.runlog.schema import ModelCallRow, RunRow
+from harnesslab.runlog.schema import EventRow, ModelCallRow
 from harnesslab.state import StopReason
 from harnesslab.taskspec import load_task
 from tests.conftest import scripted_config
@@ -139,14 +139,35 @@ def test_replay_detects_divergence(engine, config):
     assert not warn.ok and warn.stop_reason == "final_answer" and len(warn.divergences) == 2
 
 
-def test_replay_refuses_changed_task(engine, config):
-    result = run(engine, config, "T02", ORACLES["T02"])
+def _tamper_header(engine, run_id, **changes):
     with Session(engine) as s:
-        s.execute(update(RunRow).where(RunRow.run_id == result.run_id)
-                  .values(task_spec_hash="0" * 64))
+        row = s.query(EventRow).filter_by(run_id=run_id, kind="run_started").one()
+        row.payload_json = {**row.payload_json, **changes}
         s.commit()
-    with pytest.raises(ReplayMismatch):
+
+
+@pytest.mark.parametrize("changes,message", [
+    ({"task_spec_hash": "0" * 64}, "spec_hash differs"),
+    ({"prompts_digest": "0" * 16}, "prompts_digest differs"),
+    ({"params": {"max_steps": 3, "max_tokens": 2048, "max_run_tokens": 150_000,
+                 "max_run_cost_usd": 0.01}}, "config_id differs"),
+])
+def test_replay_refuses_changed_recording_inputs(engine, config, changes, message):
+    result = run(engine, config, "T02", ORACLES["T02"])
+    _tamper_header(engine, result.run_id, **changes)
+    with pytest.raises(ReplayMismatch, match=message):
         replay_run(engine, result.run_id)
+
+
+def test_header_has_model_params_prompt_version(engine, config):
+    result = run(engine, config, "T02", ORACLES["T02"])
+    header = queries.run_header(engine, result.run_id)
+    assert header["format"] == "harnesslab.run/1"
+    assert header["model"] == "scripted/oracle" and header["provider"] == "scripted"
+    assert header["params"] == config.params.model_dump()
+    assert header["prompt_version"] == "v1" and len(header["prompts_digest"]) == 16
+    assert header["config_id"] == config.config_id and isinstance(header["seed"], int)
+    assert queries.timeline(engine, result.run_id)[0]["kind"] == "run_started"
 
 
 def test_series_resume_is_idempotent(engine, config):
