@@ -1,0 +1,7 @@
+$prompt
+
+## Project files
+$tree
+
+## File contents
+$inline

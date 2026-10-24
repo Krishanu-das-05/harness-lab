@@ -1,0 +1,389 @@
+"""`harness` command line: doctor, probe, run, replay, show, runs, tasks."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import socket
+import ssl
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from dotenv import load_dotenv
+
+from harnesslab.config import load_config
+from harnesslab.model.http_chat import HttpChatClient
+from harnesslab.model.providers import get_provider
+from harnesslab.model.quota import enough_quota, free_requests_remaining, key_info
+from harnesslab.model.tls import make_ssl_context
+from harnesslab.types import ModelRequest
+
+DEFAULT_CONFIG = "configs/baseline.toml"
+
+
+def _ok(msg: str) -> None:
+    print(f"[OK]   {msg}")
+
+
+def _warn(msg: str) -> None:
+    print(f"[WARN] {msg}")
+
+
+def _fail(msg: str) -> None:
+    print(f"[FAIL] {msg}")
+
+
+def _issuer(host: str) -> str:
+    """Handshake with the OS trust store and report who issued the leaf certificate."""
+    ctx = make_ssl_context()
+    with socket.create_connection((host, 443), timeout=10) as raw:
+        with ctx.wrap_socket(raw, server_hostname=host) as tls:
+            der = tls.getpeercert(binary_form=True)
+    fd, pem = tempfile.mkstemp(suffix=".pem")
+    try:
+        with os.fdopen(fd, "w") as fh:
+            fh.write(ssl.DER_cert_to_PEM_cert(der))
+        decoded = ssl._ssl._test_decode_cert(pem)  # type: ignore[attr-defined]
+        issuer = {k: v for part in decoded.get("issuer", ()) for k, v in part}
+        return issuer.get("organizationName") or issuer.get("commonName") or "unknown"
+    except Exception:
+        return "unknown"
+    finally:
+        Path(pem).unlink(missing_ok=True)
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    failures = 0
+    print(f"Python {sys.version.split()[0]}")
+    env = Path(".env")
+    if env.exists():
+        ignored = subprocess.run(["git", "check-ignore", "-q", ".env"]).returncode == 0
+        (_ok if ignored else _fail)(f".env present; gitignored={ignored}")
+        failures += 0 if ignored else 1
+    else:
+        _warn(".env not found (copy .env.example to .env and add your key)")
+    for name in ("OPENROUTER_API_KEY", "GROQ_API_KEY"):
+        val = os.environ.get(name, "")
+        if val and not val.startswith("FAKE"):
+            _ok(f"{name} is set")
+        else:
+            _warn(f"{name} is not set")
+    ctx = make_ssl_context()
+    _ok(f"TLS context: verify_mode=CERT_REQUIRED={ctx.verify_mode == ssl.CERT_REQUIRED}, "
+        f"check_hostname={ctx.check_hostname}")
+    for host in ("openrouter.ai", "api.groq.com"):
+        try:
+            socket.getaddrinfo(host, 443)
+            _ok(f"{host}: DNS ok, TLS ok, certificate issued by {_issuer(host)}")
+        except Exception as exc:
+            failures += 1
+            _fail(f"{host}: {type(exc).__name__}: {exc}")
+    config = load_config(args.config)
+    import httpx
+
+    try:
+        with httpx.Client(verify=make_ssl_context(), timeout=20) as client:
+            models = client.get("https://openrouter.ai/api/v1/models").json()["data"]
+        match = next((m for m in models if m["id"] == config.model), None)
+        if match is None:
+            failures += 1
+            _fail(f"pinned model {config.model} not listed on OpenRouter")
+        else:
+            tools = "tools" in (match.get("supported_parameters") or [])
+            exp = match.get("expiration_date")
+            (_ok if tools else _fail)(
+                f"pinned model {config.model}: tools={tools}, expires={exp or 'never'}"
+            )
+            failures += 0 if tools else 1
+    except Exception as exc:
+        failures += 1
+        _fail(f"OpenRouter models list: {type(exc).__name__}")
+    if os.environ.get("OPENROUTER_API_KEY", "").startswith("sk-"):
+        try:
+            client = HttpChatClient(get_provider("openrouter"), config.model)
+            info = key_info(client)
+            remaining = free_requests_remaining(info)
+            _ok(f"OpenRouter key valid; free requests remaining today: {remaining}")
+        except Exception as exc:
+            failures += 1
+            _fail(f"OpenRouter /key: {type(exc).__name__}")
+    from harnesslab.runlog.db import db_url, make_engine
+
+    make_engine()
+    _ok(f"run log: {db_url()}")
+    print("doctor: all green" if not failures else f"doctor: {failures} problem(s)")
+    return 1 if failures else 0
+
+
+PROBE_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "read_file",
+        "description": "Read a text file.",
+        "parameters": {"type": "object", "properties": {"path": {"type": "string"}},
+                       "required": ["path"], "additionalProperties": False},
+    },
+}
+
+
+def cmd_probe(args: argparse.Namespace) -> int:
+    models = [m.strip() for m in args.models.split(",") if m.strip()]
+    provider = get_provider(args.provider)
+    planned = 2 * len(models)
+    print(f"probe: {len(models)} model(s), up to {planned} requests on {provider.name}")
+    if not args.yes:
+        print("re-run with --yes to spend the quota")
+        return 2
+    results = []
+    for model in models:
+        row: dict[str, Any] = {"model": model}
+        try:
+            client = HttpChatClient(provider, model)
+            if provider.name == "openrouter":
+                remaining = free_requests_remaining(key_info(client))
+                if remaining is not None and remaining < 2:
+                    print("quota exhausted; stopping")
+                    break
+            messages = [
+                {"role": "system", "content": "You are a tool-using assistant."},
+                {"role": "user", "content": "Use the read_file tool to read notes.txt, then "
+                 "reply with the secret word it contains."},
+            ]
+            t0 = time.perf_counter()
+            r1 = client.send(ModelRequest(model, messages, [PROBE_TOOL], max_tokens=1024,
+                                          extra=dict(provider.extra_body)))
+            row["latency_ms_1"] = int((time.perf_counter() - t0) * 1000)
+            row["provider_returned"] = r1.provider_returned
+            call = r1.tool_calls[0] if r1.tool_calls else None
+            row["native_tool_call"] = bool(call and call.name == "read_file")
+            row["args_valid"] = bool(call and not call.parse_error and "path" in call.arguments)
+            if call:
+                messages += [r1.assistant_message(), {
+                    "role": "tool", "tool_call_id": call.id,
+                    "content": "The secret word is 'pelican'.",
+                }]
+                t0 = time.perf_counter()
+                r2 = client.send(ModelRequest(model, messages, [PROBE_TOOL], max_tokens=1024,
+                                              extra=dict(provider.extra_body)))
+                row["latency_ms_2"] = int((time.perf_counter() - t0) * 1000)
+                row["final_ok"] = "pelican" in (r2.content or "").lower()
+        except Exception as exc:
+            row["error"] = f"{type(exc).__name__}: {str(exc)[:200]}"
+        results.append(row)
+        print(json.dumps(row))
+    out = Path("var/probes")
+    out.mkdir(parents=True, exist_ok=True)
+    path = out / f"probe-{datetime.now(UTC):%Y%m%dT%H%M%SZ}.json"
+    path.write_text(json.dumps(results, indent=2), encoding="utf-8")
+    print(f"saved {path}")
+    return 0
+
+
+def _engine():
+    from harnesslab.runlog.db import make_engine
+
+    return make_engine()
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    from harnesslab.harness import execute_run, run_series
+    from harnesslab.taskspec import load_task
+
+    config = load_config(args.config)
+    if args.model:
+        config = config.with_model(config.provider, args.model)
+    task = load_task(args.task)
+    engine = _engine()
+    provider = get_provider(config.provider)
+    from harnesslab.registry import build_policies
+
+    timeout = build_policies(config).recovery.timeouts.model_s
+    client = HttpChatClient(provider, config.model, timeout_s=timeout)
+
+    def quota_ok() -> bool:
+        if provider.name != "openrouter":
+            return True
+        remaining = free_requests_remaining(key_info(client))
+        ok = enough_quota(remaining, config.params.max_steps, args.reserve)
+        if not ok:
+            print(f"quota guard: {remaining} free requests left today; resume after 05:30 IST")
+        return ok
+
+    def report(i: int, result: Any, note: str) -> None:
+        if result is None:
+            print(f"repeat {i}: {note}")
+        else:
+            print(f"repeat {i}: run {result.run_id[:10]} outcome={result.outcome} "
+                  f"loop={result.loop_status} calls={result.metrics.get('model_calls')} "
+                  f"subchecks={result.checker.subchecks}")
+
+    print(f"task={task.id} config={config.name} ({config.config_id}) model={config.model}")
+    if args.eval:
+        run_series(task, config, engine=engine, backend=client, eval_id=args.eval,
+                   repeats=args.repeats, resume=not args.no_resume, before_run=quota_ok,
+                   on_result=report)
+    else:
+        if not quota_ok():
+            return 3
+        report(0, execute_run(task, config, engine=engine, backend=client, mode="record",
+                              origin="live_owner"), "")
+    return 0
+
+
+def cmd_replay(args: argparse.Namespace) -> int:
+    from harnesslab.harness import replay_run
+    from harnesslab.runlog import queries
+
+    engine = _engine()
+    run = queries.find_run(engine, args.run_id)
+    if run is None:
+        print(f"no unique run matches {args.run_id!r}")
+        return 2
+    report = replay_run(engine, run.run_id, strict=not args.warn)
+    status = "OK" if report.ok else "DIVERGED"
+    print(f"replay {status}: original {run.run_id} -> replay {report.replay_run_id} "
+          f"outcome={report.outcome} divergences={len(report.divergences)}")
+    for problem in report.problems:
+        print(f"  - {problem}")
+    for d in report.divergences[:3]:
+        print(json.dumps(d, indent=2)[:2000])
+    return 0 if report.ok else 1
+
+
+def _short(value: Any, n: int = 160) -> str:
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    text = text.replace("\n", " | ")
+    return text if len(text) <= n else text[: n - 3] + "..."
+
+
+def cmd_show(args: argparse.Namespace) -> int:
+    from harnesslab.runlog import queries
+
+    engine = _engine()
+    run = queries.find_run(engine, args.run_id)
+    if run is None:
+        print(f"no unique run matches {args.run_id!r}")
+        return 2
+    print(f"run {run.run_id} task={run.task_id} config={run.config_id} mode={run.mode} "
+          f"outcome={run.outcome} loop={run.loop_status} calls={run.model_calls} "
+          f"tokens={run.prompt_tokens}+{run.completion_tokens}")
+    for item in queries.timeline(engine, run.run_id):
+        kind = item["kind"]
+        if kind == "model_call":
+            resp = item.get("response") or {}
+            msg = ((resp.get("choices") or [{}])[0]).get("message", {}) if resp else {}
+            calls = [tc["function"]["name"] for tc in msg.get("tool_calls") or []]
+            print(f"{item['seq']:>4} model  {item['status']:<14} {item['latency_ms']}ms "
+                  f"calls={calls} text={_short(msg.get('content') or item.get('error') or '')}")
+        elif kind == "tool_call":
+            print(f"{item['seq']:>4} tool   {item['name']:<14} {item['decision']}/"
+                  f"{item['status']} args={_short(item['args'], 80)} -> "
+                  f"{_short(item['result'], 100)}")
+        else:
+            print(f"{item['seq']:>4} event  {kind:<14} {_short(item.get('payload', {}))}")
+    return 0
+
+
+def cmd_runs(args: argparse.Namespace) -> int:
+    from harnesslab.runlog import queries
+
+    for r in queries.list_runs(_engine(), args.eval, args.limit):
+        print(f"{r.run_id[:12]} {r.started_at:%Y-%m-%d %H:%M} {r.task_id} {r.config_id} "
+              f"{r.mode:<12} eval={r.eval_id or '-'}#{r.repeat_idx} {r.outcome} "
+              f"{'(superseded)' if r.superseded else ''}")
+    return 0
+
+
+def cmd_tasks(args: argparse.Namespace) -> int:
+    from harnesslab.taskspec import list_tasks, load_task
+    from harnesslab.taskverify import verify_task
+
+    tasks = [load_task(args.task)] if getattr(args, "task", None) else list_tasks()
+    if args.action == "list":
+        for t in tasks:
+            print(f"{t.id} {t.slug:<24} stresses={t.stresses:<12} tools={','.join(t.toolset)}")
+        return 0
+    bad = 0
+    for t in tasks:
+        for case in verify_task(t):
+            bad += 0 if case.ok else 1
+            mark = "ok  " if case.ok else "FAIL"
+            print(f"[{mark}] {t.id} {case.case:<28} expected_pass={case.expected_pass} "
+                  f"got={case.result.passed} {case.result.subchecks}")
+    print("all checkers verified" if not bad else f"{bad} checker case(s) wrong")
+    return 1 if bad else 0
+
+
+def cmd_scan_secrets(args: argparse.Namespace) -> int:
+    from harnesslab import secretscan
+
+    findings = secretscan.scan_worktree()
+    if args.staged:
+        findings += secretscan.scan_staged()
+    if args.history:
+        findings += secretscan.scan_history()
+    for location, name in findings:
+        print(f"[FOUND] {name} at {location}")
+    scopes = ["worktree"] + (["staged"] if args.staged else []) + (
+        ["history"] if args.history else [])
+    print(f"scan-secrets ({', '.join(scopes)}): "
+          + ("no secrets found" if not findings else f"{len(findings)} finding(s)"))
+    return 1 if findings else 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="harness", description="Harness Lab")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    d = sub.add_parser("doctor", help="check environment, TLS, keys, quota")
+    d.add_argument("--config", default=DEFAULT_CONFIG)
+    d.set_defaults(fn=cmd_doctor)
+    pr = sub.add_parser("probe", help="tiny tool-calling probe per model (spends quota)")
+    pr.add_argument("--models", required=True, help="comma-separated model ids")
+    pr.add_argument("--provider", default="openrouter")
+    pr.add_argument("--yes", action="store_true")
+    pr.set_defaults(fn=cmd_probe)
+    r = sub.add_parser("run", help="live run(s) of one task with one config (spends quota)")
+    r.add_argument("--task", required=True)
+    r.add_argument("--config", default=DEFAULT_CONFIG)
+    r.add_argument("--model", help="override the config's model id")
+    r.add_argument("--eval", help="eval id; enables repeats/resume")
+    r.add_argument("--repeats", type=int, default=1)
+    r.add_argument("--no-resume", action="store_true")
+    r.add_argument("--reserve", type=int, default=5, help="free requests to keep in reserve")
+    r.set_defaults(fn=cmd_run)
+    rp = sub.add_parser("replay", help="re-execute a recorded run without calling the model")
+    rp.add_argument("run_id")
+    rp.add_argument("--warn", action="store_true", help="log divergences instead of stopping")
+    rp.set_defaults(fn=cmd_replay)
+    s = sub.add_parser("show", help="print a run timeline")
+    s.add_argument("run_id")
+    s.set_defaults(fn=cmd_show)
+    ls = sub.add_parser("runs", help="list recent runs")
+    ls.add_argument("--eval")
+    ls.add_argument("--limit", type=int, default=30)
+    ls.set_defaults(fn=cmd_runs)
+    t = sub.add_parser("tasks", help="list tasks or verify their checkers")
+    t.add_argument("action", choices=["list", "verify"])
+    t.add_argument("--task")
+    t.set_defaults(fn=cmd_tasks)
+    sc = sub.add_parser("scan-secrets", help="scan worktree (+ staged diff, history) for keys")
+    sc.add_argument("--staged", action="store_true")
+    sc.add_argument("--history", action="store_true")
+    sc.set_defaults(fn=cmd_scan_secrets)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    load_dotenv(Path.cwd() / ".env")
+    args = build_parser().parse_args(argv)
+    return int(args.fn(args) or 0)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

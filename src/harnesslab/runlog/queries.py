@@ -1,0 +1,154 @@
+"""Read/upsert helpers over the run log. All queries are parameterized via SQLAlchemy."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from sqlalchemy import Engine, select, update
+from sqlalchemy.orm import Session
+
+from harnesslab.model.replayer import RecordedCall
+from harnesslab.runlog.schema import (
+    ArtifactRow,
+    ConfigRow,
+    EvalRow,
+    EventRow,
+    ModelCallRow,
+    RunRow,
+    TaskRow,
+    ToolCallRow,
+)
+
+if TYPE_CHECKING:
+    from harnesslab.config import HarnessConfig
+    from harnesslab.taskspec import TaskSpec
+
+
+def upsert_config(engine: Engine, config: HarnessConfig) -> str:
+    cid = config.config_id
+    with Session(engine) as s:
+        if s.get(ConfigRow, cid) is None:
+            s.add(ConfigRow(
+                config_id=cid, name=config.name, knobs_json=config.knobs.model_dump(),
+                params_json=config.params.model_dump(), provider=config.provider,
+                model_id=config.model, prompt_version=config.prompt_version,
+                prompts_digest=config.prompts_digest, role=config.role,
+            ))
+            s.commit()
+    return cid
+
+
+def upsert_task(engine: Engine, task: TaskSpec) -> None:
+    with Session(engine) as s:
+        if s.get(TaskRow, (task.id, task.spec_hash)) is None:
+            s.add(TaskRow(
+                task_id=task.id, spec_hash=task.spec_hash, slug=task.slug, title=task.title,
+                stresses=task.stresses, expected_effect=task.expected_effect,
+                toolset_json=list(task.toolset),
+            ))
+            s.commit()
+
+
+def upsert_eval(engine: Engine, eval_id: str, **fields: Any) -> None:
+    with Session(engine) as s:
+        if s.get(EvalRow, eval_id) is None:
+            s.add(EvalRow(id=eval_id, name=eval_id, **fields))
+            s.commit()
+
+
+def get_run(engine: Engine, run_id: str) -> RunRow | None:
+    with Session(engine) as s:
+        return s.get(RunRow, run_id)
+
+
+def find_run(engine: Engine, prefix: str) -> RunRow | None:
+    """Resolve a full or unambiguous prefix run id."""
+    with Session(engine) as s:
+        rows = s.scalars(select(RunRow).where(RunRow.run_id.startswith(prefix)).limit(2)).all()
+        return rows[0] if len(rows) == 1 else None
+
+
+def get_config_row(engine: Engine, config_id: str) -> ConfigRow | None:
+    with Session(engine) as s:
+        return s.get(ConfigRow, config_id)
+
+
+def recorded_model_calls(engine: Engine, run_id: str) -> list[RecordedCall]:
+    with Session(engine) as s:
+        rows = s.scalars(
+            select(ModelCallRow).where(ModelCallRow.run_id == run_id).order_by(ModelCallRow.seq)
+        ).all()
+        return [
+            RecordedCall(
+                seq=r.seq, attempt=r.attempt, request_hash=r.request_hash,
+                request_json=r.request_json, status=r.status, http_status=r.http_status,
+                error_message=r.error_message, response_json=r.response_json,
+            )
+            for r in rows
+        ]
+
+
+def tool_trace(engine: Engine, run_id: str) -> list[tuple[str, str, str, str]]:
+    """(tool_name, decision, status, result_hash) in seq order: compared during replay."""
+    with Session(engine) as s:
+        rows = s.scalars(
+            select(ToolCallRow).where(ToolCallRow.run_id == run_id).order_by(ToolCallRow.seq)
+        ).all()
+        return [(r.tool_name, r.decision, r.status, r.result_hash) for r in rows]
+
+
+def deadline_step(engine: Engine, run_id: str) -> int | None:
+    with Session(engine) as s:
+        row = s.scalars(
+            select(EventRow).where(EventRow.run_id == run_id, EventRow.kind == "deadline")
+        ).first()
+        return int(row.payload_json["step"]) if row else None
+
+
+def timeline(engine: Engine, run_id: str) -> list[dict[str, Any]]:
+    with Session(engine) as s:
+        items: list[dict[str, Any]] = []
+        for m in s.scalars(select(ModelCallRow).where(ModelCallRow.run_id == run_id)):
+            items.append({"seq": m.seq, "kind": "model_call", "purpose": m.purpose,
+                          "status": m.status, "latency_ms": m.latency_ms,
+                          "prompt_tokens": m.prompt_tokens, "est_prompt_tokens":
+                          m.est_prompt_tokens, "response": m.response_json,
+                          "error": m.error_message})
+        for t in s.scalars(select(ToolCallRow).where(ToolCallRow.run_id == run_id)):
+            items.append({"seq": t.seq, "kind": "tool_call", "name": t.tool_name,
+                          "args": t.args_json, "decision": t.decision, "status": t.status,
+                          "result": t.result_text, "duration_ms": t.duration_ms})
+        for e in s.scalars(select(EventRow).where(EventRow.run_id == run_id)):
+            items.append({"seq": e.seq, "kind": e.kind, "payload": e.payload_json})
+        return sorted(items, key=lambda i: i["seq"])
+
+
+def artifacts(engine: Engine, run_id: str) -> dict[str, str]:
+    with Session(engine) as s:
+        rows = s.scalars(select(ArtifactRow).where(ArtifactRow.run_id == run_id)).all()
+        return {r.kind: r.content for r in rows}
+
+
+def active_cell_run(
+    engine: Engine, eval_id: str, config_id: str, task_id: str, repeat_idx: int
+) -> RunRow | None:
+    with Session(engine) as s:
+        return s.scalars(select(RunRow).where(
+            RunRow.eval_id == eval_id, RunRow.config_id == config_id,
+            RunRow.task_id == task_id, RunRow.repeat_idx == repeat_idx,
+            RunRow.superseded.is_(False),
+        )).first()
+
+
+def supersede(engine: Engine, run_id: str) -> None:
+    with Session(engine) as s:
+        s.execute(update(RunRow).where(RunRow.run_id == run_id).values(superseded=True))
+        s.commit()
+
+
+def list_runs(engine: Engine, eval_id: str | None = None, limit: int = 50) -> list[RunRow]:
+    with Session(engine) as s:
+        q = select(RunRow).order_by(RunRow.started_at.desc()).limit(limit)
+        if eval_id:
+            q = q.where(RunRow.eval_id == eval_id)
+        return list(s.scalars(q).all())

@@ -1,0 +1,8 @@
+# Notional cost only. All v1 inference runs on free endpoints; actual spend is $0.
+# These are ASSUMED reference prices for a cheap paid model, used so the cost column
+# stays comparable between configs. They are an estimate, not a quote.
+[reference]
+label = "assumed cheap-model reference price"
+input_per_mtok_usd = 0.10
+output_per_mtok_usd = 0.40
+as_of = "2026-10-16"

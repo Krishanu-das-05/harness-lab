@@ -1,0 +1,42 @@
+[project]
+name = "harnesslab"
+version = "0.1.0"
+description = "Harness Lab: the same tasks through different coded agent harnesses, compared with evals."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "httpx==0.28.1",
+    "pydantic==2.14.0",
+    "python-dotenv==1.2.4",
+    "sqlalchemy==2.1.4",
+    "truststore==0.10.4",
+]
+
+[project.scripts]
+harness = "harnesslab.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest==9.1.1",
+    "ruff==0.16.10",
+]
+
+[build-system]
+requires = ["uv_build>=0.11.0,<0.12"]
+build-backend = "uv_build"
+
+[tool.uv]
+# Supply-chain policy: never resolve anything published in the last 7 days.
+exclude-newer = "2026-10-09T00:00:00Z"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q -p no:cacheprovider"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["tasks/*/workspace", "tasks/*/solution", "tasks/*/bad_solutions"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

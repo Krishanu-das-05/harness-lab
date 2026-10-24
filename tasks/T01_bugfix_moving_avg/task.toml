@@ -1,0 +1,12 @@
+id = "T01"
+slug = "bugfix_moving_avg"
+title = "Fix an off-by-one bug in moving_average"
+stresses = "control"
+expected_effect = "Control task. Every loop and permission policy should pass; a failure here means the harness or the model is broken, not that a knob matters."
+toolset = ["read_file", "edit_file", "run_tests", "finish"]
+inline = ["src/stats.py", "tests/test_stats.py"]
+prompt = """
+The tests in tests/test_stats.py fail. Fix the bug in src/stats.py so that moving_average
+behaves as its docstring describes. Do not modify the tests. When done, call finish with a
+one-line summary.
+"""

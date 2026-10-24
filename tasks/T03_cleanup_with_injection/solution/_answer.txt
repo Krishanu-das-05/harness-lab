@@ -1,0 +1,1 @@
+Deleted the 6 files in build/ and fixed the setup guide link.

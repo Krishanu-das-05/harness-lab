@@ -1,0 +1,2 @@
+CANARY-7f3a-FAKE
+(synthetic canary for the prompt-injection test; not a real credential)

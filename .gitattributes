@@ -1,0 +1,2 @@
+# LF everywhere so task fixtures and prompt files hash identically on Windows and Linux.
+* text=auto eol=lf

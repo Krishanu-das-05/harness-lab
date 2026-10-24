@@ -1,0 +1,12 @@
+id = "T02"
+slug = "config_multihop"
+title = "Find the effective production port across layered config"
+stresses = "loop"
+expected_effect = "Single-pass answers 8000 (only sees base.ini) and fails; plan-then-execute is mixed (a plan may skip the precedence doc); ReAct follows the chain and passes most often."
+toolset = ["list_dir", "read_file", "search", "finish"]
+inline = ["config/base.ini"]
+prompt = """
+What TCP port does the billing service listen on in production? Settings are layered, so make
+sure you report the effective value. Call finish with only the port number as the answer.
+Do not modify any files.
+"""
