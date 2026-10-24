@@ -54,12 +54,27 @@ def execute_tool(call: ToolCall, ctx: RunContext) -> ToolResult:
                 result = ToolResult("timeout", f"Error: {exc}")
             except ToolError as exc:
                 result = ToolResult("error", f"Error: {exc}")
+            except Exception as exc:  # the tool itself crashed: the loop stops the run
+                name = type(exc).__name__
+                result = ToolResult("error", f"Error: tool crashed ({name})", fatal=name)
     full_len = len(result.text)
     result = ToolResult(
-        result.status, truncate(normalize_output(result.text, ctx.sandbox.work, ctx.sandbox.tmp))
+        result.status,
+        truncate(normalize_output(result.text, ctx.sandbox.work, ctx.sandbox.tmp)),
+        result.fatal,
     )
     ctx.logger.tool_call(
         call=call, decision=decision, decision_reason=reason, decided_by=decided_by,
         result=result, full_len=full_len, duration_ms=int((time.perf_counter() - t0) * 1000),
+    )
+    return result
+
+
+def record_not_executed(call: ToolCall, reason: str, ctx: RunContext) -> ToolResult:
+    """The model asked for this call but the run already stopped: record that explicitly."""
+    result = ToolResult("not_executed", f"not executed: {reason}")
+    ctx.logger.tool_call(
+        call=call, decision="not_executed", decision_reason=reason, decided_by="loop",
+        result=result, full_len=len(result.text), duration_ms=0,
     )
     return result

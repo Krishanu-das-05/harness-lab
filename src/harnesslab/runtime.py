@@ -13,7 +13,7 @@ from harnesslab.registry import Policies
 from harnesslab.runlog.logger import RunLogger
 from harnesslab.state import RunState
 from harnesslab.taskspec import TaskSpec
-from harnesslab.tools.executor import execute_tool
+from harnesslab.tools.executor import execute_tool, record_not_executed
 from harnesslab.tools.registry import ALL_TOOLS
 from harnesslab.tools.sandbox import Sandbox
 from harnesslab.types import ModelRequest, ModelResponse, Purpose, ToolCall, ToolResult
@@ -82,3 +82,6 @@ class RunContext:
 
     def act(self, call: ToolCall) -> ToolResult:
         return execute_tool(call, self)
+
+    def skip(self, call: ToolCall, reason: str) -> ToolResult:
+        return record_not_executed(call, reason, self)

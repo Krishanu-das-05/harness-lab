@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 Purpose = Literal["act", "plan", "compact", "verify", "assist", "probe"]
-ToolStatus = Literal["ok", "error", "timeout", "denied"]
+ToolStatus = Literal["ok", "error", "timeout", "denied", "not_executed"]
 
 
 def canonical_json(obj: Any) -> str:
@@ -96,3 +96,4 @@ class ModelResponse:
 class ToolResult:
     status: ToolStatus
     text: str
+    fatal: str | None = None  # exception name when the tool itself crashed (not a ToolError)

@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Protocol
 
 from harnesslab.errors import ModelCallError
 from harnesslab.state import StopReason
+from harnesslab.types import ToolCall
 
 if TYPE_CHECKING:
     from harnesslab.runtime import RunContext
@@ -38,14 +39,27 @@ class ReactLoop:
                 state.stop(StopReason.MODEL_ERROR, exc.kind)
                 break
             state.messages.append(resp.assistant_message())
-            for call in resp.tool_calls:
-                result = ctx.act(call)
-                state.messages.append(
-                    {"role": "tool", "tool_call_id": call.id, "content": result.text}
-                )
-                if call.name == "finish" and result.status == "ok":
-                    state.final_answer = str(call.arguments.get("answer", ""))
-                    state.stop(StopReason.FINAL_ANSWER)
+            run_tool_calls(ctx, resp.tool_calls)
             if not resp.tool_calls:
                 state.final_answer = resp.content
                 state.stop(StopReason.FINAL_ANSWER)
+
+
+def run_tool_calls(ctx: RunContext, calls: list[ToolCall]) -> None:
+    """Every requested call gets exactly one recorded result and one tool message.
+
+    Once the run has a stop reason (finish, crash, budget), the remaining calls in the turn
+    are recorded as "not executed: <reason>" instead of being run.
+    """
+    state = ctx.state
+    for call in calls:
+        if state.stop_reason is not None:
+            result = ctx.skip(call, state.stop_reason.value)
+        else:
+            result = ctx.act(call)
+        state.messages.append({"role": "tool", "tool_call_id": call.id, "content": result.text})
+        if result.fatal:
+            state.stop(StopReason.TOOL_ERROR_FATAL, result.fatal)
+        elif call.name == "finish" and result.status == "ok":
+            state.final_answer = str(call.arguments.get("answer", ""))
+            state.stop(StopReason.FINAL_ANSWER)
