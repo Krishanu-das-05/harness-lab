@@ -33,6 +33,8 @@ class Params(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     max_steps: int = Field(12, ge=1, le=50)
     max_tokens: int = Field(2048, ge=64, le=16384)  # per model call
+    max_run_tokens: int = Field(150_000, ge=1_000)  # prompt + completion, whole run
+    max_run_cost_usd: float = Field(0.01, ge=0)  # provider-reported cost, whole run
 
 
 class HarnessConfig(BaseModel):

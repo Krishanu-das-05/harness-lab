@@ -7,7 +7,10 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from harnesslab.clock import FakeClock
+from harnesslab.errors import ModelCallError
 from harnesslab.harness import execute_run
+from harnesslab.model.gateway import MAX_RATE_LIMIT_RETRIES
 from harnesslab.model.scripted import ScriptedModel, reply, script
 from harnesslab.runlog.schema import ModelCallRow, ToolCallRow
 from harnesslab.state import StopReason
@@ -79,6 +82,38 @@ def test_calls_after_finish_are_not_executed(engine, config):
     result = run(engine, config, "T02", steps)
     assert result.stop_reason == StopReason.FINAL_ANSWER and result.passed
     assert assert_tool_calls_paired(engine, result.run_id) == ["ok", "not_executed"]
+
+
+def test_token_budget_stops_and_skips_pending_calls(engine, config):
+    steps = script(reply(calls=[("read_file", {"path": "README.md"})], prompt_tokens=149_000,
+                         completion_tokens=2_000),
+                   reply(calls=[("finish", {"answer": "9443"})]))
+    result = run(engine, config, "T02", steps)
+    assert result.stop_reason == StopReason.MAX_TOKENS_BUDGET
+    assert result.metrics["model_calls"] == 1, "no model call after the cap trips"
+    assert assert_tool_calls_paired(engine, result.run_id) == ["not_executed"]
+
+
+def test_cost_budget_stops(engine, config):
+    steps = script(reply(calls=[("read_file", {"path": "README.md"})], cost=0.02))
+    result = run(engine, config, "T02", steps)
+    assert result.stop_reason == StopReason.MAX_COST_BUDGET
+    assert assert_tool_calls_paired(engine, result.run_id) == ["not_executed"]
+
+
+def test_missing_usage_falls_back_to_estimate(engine, config):
+    result = run(engine, config, "T02", ORACLES["T02"])  # scripted usage reports 0 tokens
+    assert result.metrics["total_tokens"] > 0
+
+
+def test_rate_limit_retries_are_bounded(engine, config):
+    limited = ModelCallError("rate_limited", "slow down", http_status=429, retry_after=1)
+    clock = FakeClock()
+    result = execute_run(load_task("T02"), config, engine=engine,
+                         backend=ScriptedModel([limited] * 10), mode="scripted", clock=clock)
+    assert (result.stop_reason, result.error_kind) == (StopReason.MODEL_ERROR, "rate_limited")
+    assert result.metrics["model_calls"] == 1 + MAX_RATE_LIMIT_RETRIES == 4
+    assert len(clock.sleeps) == MAX_RATE_LIMIT_RETRIES
 
 
 def test_malformed_arguments_are_paired(engine, config):

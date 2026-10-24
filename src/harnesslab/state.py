@@ -31,6 +31,13 @@ class RunState:
     def total_tokens(self) -> int:
         return self.prompt_tokens + self.completion_tokens
 
+    def budget_stop(self, max_run_tokens: int, max_run_cost_usd: float) -> StopReason | None:
+        if self.total_tokens > max_run_tokens:
+            return StopReason.MAX_TOKENS_BUDGET
+        if self.cost_usd > max_run_cost_usd:
+            return StopReason.MAX_COST_BUDGET
+        return None
+
     def stop(self, reason: StopReason, error_kind: str | None = None) -> None:
         """The first stop wins; later calls are ignored."""
         if self.stop_reason is None:

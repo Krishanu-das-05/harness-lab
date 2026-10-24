@@ -22,6 +22,9 @@ def reply(
     *,
     turn: int = 0,
     model: str = "scripted/oracle",
+    prompt_tokens: int = 0,
+    completion_tokens: int = 0,
+    cost: float = 0.0,
 ) -> dict[str, Any]:
     """Build a raw chat-completion body. A call's args may be a raw string (to test bad JSON)."""
     tool_calls = [
@@ -45,7 +48,8 @@ def reply(
         "choices": [
             {"index": 0, "message": message, "finish_reason": "tool_calls" if calls else "stop"}
         ],
-        "usage": {"prompt_tokens": 0, "completion_tokens": 0},
+        "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens,
+                  "cost": cost},
     }
 
 
