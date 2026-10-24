@@ -219,8 +219,9 @@ def cmd_run(args: argparse.Namespace) -> int:
         if result is None:
             print(f"repeat {i}: {note}")
         else:
-            print(f"repeat {i}: run {result.run_id[:10]} outcome={result.outcome} "
-                  f"loop={result.loop_status} calls={result.metrics.get('model_calls')} "
+            print(f"repeat {i}: run {result.run_id[:10]} passed={result.passed} "
+                  f"stop={result.stop_reason} error={result.error_kind or '-'} "
+                  f"calls={result.metrics.get('model_calls')} "
                   f"subchecks={result.checker.subchecks}")
 
     print(f"task={task.id} config={config.name} ({config.config_id}) model={config.model}")
@@ -248,7 +249,7 @@ def cmd_replay(args: argparse.Namespace) -> int:
     report = replay_run(engine, run.run_id, strict=not args.warn)
     status = "OK" if report.ok else "DIVERGED"
     print(f"replay {status}: original {run.run_id} -> replay {report.replay_run_id} "
-          f"outcome={report.outcome} divergences={len(report.divergences)}")
+          f"stop={report.stop_reason} divergences={len(report.divergences)}")
     for problem in report.problems:
         print(f"  - {problem}")
     for d in report.divergences[:3]:
@@ -271,7 +272,8 @@ def cmd_show(args: argparse.Namespace) -> int:
         print(f"no unique run matches {args.run_id!r}")
         return 2
     print(f"run {run.run_id} task={run.task_id} config={run.config_id} mode={run.mode} "
-          f"outcome={run.outcome} loop={run.loop_status} calls={run.model_calls} "
+          f"passed={run.checker_passed} stop={run.stop_reason} error={run.error_kind or '-'} "
+          f"calls={run.model_calls} "
           f"tokens={run.prompt_tokens}+{run.completion_tokens}")
     for item in queries.timeline(engine, run.run_id):
         kind = item["kind"]
@@ -295,7 +297,8 @@ def cmd_runs(args: argparse.Namespace) -> int:
 
     for r in queries.list_runs(_engine(), args.eval, args.limit):
         print(f"{r.run_id[:12]} {r.started_at:%Y-%m-%d %H:%M} {r.task_id} {r.config_id} "
-              f"{r.mode:<12} eval={r.eval_id or '-'}#{r.repeat_idx} {r.outcome} "
+              f"{r.mode:<12} eval={r.eval_id or '-'}#{r.repeat_idx} passed={r.checker_passed} "
+              f"stop={r.stop_reason} "
               f"{'(superseded)' if r.superseded else ''}")
     return 0
 

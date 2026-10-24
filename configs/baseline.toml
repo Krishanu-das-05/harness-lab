@@ -1,5 +1,5 @@
 # Naive ReAct baseline. Every comparison is "baseline + one knob changed".
-# The model is PROVISIONAL until `harness probe` picks a primary (see ADR-007 later).
+# The model is PROVISIONAL until `harness probe` picks a primary.
 name = "baseline"
 provider = "openrouter"
 model = "nvidia/nemotron-3-super-120b-a12b:free"
@@ -14,13 +14,4 @@ recovery = "none"
 
 [params]
 max_steps = 12
-context_budget_tokens = 16000
-window_keep_tokens = 8000
-compaction_trigger = 0.7
-max_revisions = 1
-retry_max = 3
-backoff_base_s = 2.0
-model_timeout_s = 90.0
-tool_timeout_s = 20.0
 max_tokens = 2048
-run_wall_clock_s = 600.0

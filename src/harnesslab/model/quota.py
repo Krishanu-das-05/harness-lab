@@ -20,5 +20,5 @@ def free_requests_remaining(info: dict[str, Any]) -> int | None:
 
 
 def enough_quota(remaining: int | None, max_steps: int, reserve: int) -> bool:
-    """A run may need up to max_steps calls plus a few extra; unknown counts as enough."""
-    return remaining is None or remaining >= max_steps + 4 + reserve
+    """A run makes at most max_steps model calls (plus absorbed 429s); unknown counts as enough."""
+    return remaining is None or remaining >= max_steps + reserve

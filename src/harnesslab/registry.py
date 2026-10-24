@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from harnesslab.config import HarnessConfig
-from harnesslab.policies.context import ContextStrategy, FullHistory
 from harnesslab.policies.loop import LoopStrategy, ReactLoop
 from harnesslab.policies.permissions import AllowAll, Approver, PermissionPolicy
 from harnesslab.policies.recovery import NoRecovery, RecoveryPolicy
@@ -28,7 +27,6 @@ class Policies:
     loop: LoopStrategy
     permissions: PermissionPolicy
     approver: Approver | None
-    context: ContextStrategy
     verifier: Verifier
     recovery: RecoveryPolicy
 
@@ -39,14 +37,14 @@ def _missing(knob: str, value: str) -> NotImplementedError:
 
 
 def build_policies(config: HarnessConfig) -> Policies:
-    k, p = config.knobs, config.params
+    k = config.knobs
     loops = {"react": ReactLoop}
     perms = {"allow_all": AllowAll}
     if k.loop not in loops:
         raise _missing("loop", k.loop)
     if k.permissions not in perms:
         raise _missing("permissions", k.permissions)
-    if k.context != "full":
+    if k.context != "full":  # "full" = RunContext.prepare_messages pass-through
         raise _missing("context", k.context)
     if k.verification != "none":
         raise _missing("verification", k.verification)
@@ -56,7 +54,6 @@ def build_policies(config: HarnessConfig) -> Policies:
         loop=loops[k.loop](),
         permissions=perms[k.permissions](),
         approver=None,
-        context=FullHistory(p.context_budget_tokens),
         verifier=NoVerifier(),
         recovery=NoRecovery(),
     )

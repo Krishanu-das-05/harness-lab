@@ -47,17 +47,6 @@ class ToolTimeout(ToolError):
     pass
 
 
-class ContextOverflow(Exception):
-    def __init__(self, est_tokens: int, budget: int) -> None:
-        super().__init__(f"estimated {est_tokens} tokens exceeds context budget {budget}")
-        self.est_tokens = est_tokens
-        self.budget = budget
-
-
-class RunDeadline(Exception):
-    """The per-run wall-clock safety ceiling was hit."""
-
-
 class ReplayError(Exception):
     pass
 

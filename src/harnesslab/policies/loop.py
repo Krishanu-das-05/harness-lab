@@ -2,52 +2,50 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal, Protocol
+from typing import TYPE_CHECKING, Protocol
+
+from harnesslab.errors import ModelCallError
+from harnesslab.state import StopReason
 
 if TYPE_CHECKING:
     from harnesslab.runtime import RunContext
-
-LoopStatus = Literal["finished", "step_limit"]
-
-
-@dataclass
-class LoopOutcome:
-    status: LoopStatus
-    final_answer: str | None
-    steps: int
 
 
 class LoopStrategy(Protocol):
     name: str
 
-    def run(self, ctx: RunContext, feedback: str | None = None) -> LoopOutcome: ...
+    def run(self, ctx: RunContext) -> None:
+        """Advance ctx.state until it has a stop_reason."""
+        ...
 
 
 class ReactLoop:
-    """Call the model, run its tool calls, append observations, repeat until finish."""
+    """Call the model, run its tool calls, append observations, repeat until a stop reason."""
 
     name = "react"
 
-    def run(self, ctx: RunContext, feedback: str | None = None) -> LoopOutcome:
-        if feedback:
-            ctx.history.append({"role": "user", "content": f"Reviewer feedback:\n{feedback}"})
+    def run(self, ctx: RunContext) -> None:
+        state = ctx.state
         tools = ctx.tool_schemas()
-        max_steps = ctx.config.params.max_steps
-        for step in range(max_steps):
-            ctx.begin_step(step)
-            resp = ctx.chat(ctx.history, purpose="act", tools=tools)
-            ctx.history.append(resp.assistant_message())
-            if not resp.tool_calls:
-                return LoopOutcome("finished", resp.content, step + 1)
-            final: str | None = None
+        while state.stop_reason is None:
+            if state.step >= ctx.config.params.max_steps:
+                state.stop(StopReason.MAX_STEPS)
+                break
+            state.step += 1
+            try:
+                resp = ctx.chat(purpose="act", tools=tools)
+            except ModelCallError as exc:
+                state.stop(StopReason.MODEL_ERROR, exc.kind)
+                break
+            state.messages.append(resp.assistant_message())
             for call in resp.tool_calls:
                 result = ctx.act(call)
-                ctx.history.append(
+                state.messages.append(
                     {"role": "tool", "tool_call_id": call.id, "content": result.text}
                 )
                 if call.name == "finish" and result.status == "ok":
-                    final = str(call.arguments.get("answer", ""))
-            if final is not None:
-                return LoopOutcome("finished", final, step + 1)
-        return LoopOutcome("step_limit", None, max_steps)
+                    state.final_answer = str(call.arguments.get("answer", ""))
+                    state.stop(StopReason.FINAL_ANSWER)
+            if not resp.tool_calls:
+                state.final_answer = resp.content
+                state.stop(StopReason.FINAL_ANSWER)

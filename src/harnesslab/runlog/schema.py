@@ -25,7 +25,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 def new_id() -> str:
@@ -99,9 +99,10 @@ class RunRow(Base):
     origin: Mapped[str] = mapped_column(String(16), default="eval")
     session_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     replay_of_run_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
-    status: Mapped[str] = mapped_column(String(16), default="running")
-    outcome: Mapped[str | None] = mapped_column(String(24), nullable=True)
-    loop_status: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="running")  # running|completed|error
+    stop_reason: Mapped[str | None] = mapped_column(String(24), nullable=True)  # StopReason
+    error_kind: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # The only pass/fail field: decided by the task checker on sandbox state.
     checker_passed: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     checker_details_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     final_answer: Mapped[str | None] = mapped_column(Text, nullable=True)

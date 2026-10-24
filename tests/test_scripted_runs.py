@@ -9,6 +9,7 @@ from harnesslab.harness import execute_run, replay_run, run_series
 from harnesslab.model.scripted import ScriptedModel, StatelessScript, reply, script
 from harnesslab.runlog import queries
 from harnesslab.runlog.schema import ModelCallRow, RunRow
+from harnesslab.state import StopReason
 from harnesslab.taskspec import load_task
 from tests.conftest import scripted_config
 from tests.oracles import BAD_AGENTS, ORACLES
@@ -22,10 +23,11 @@ def run(engine, config, task_id, steps, **kw):
 @pytest.mark.parametrize("task_id", sorted(ORACLES))
 def test_oracle_passes_and_replays_identically(engine, config, task_id):
     result = run(engine, config, task_id, ORACLES[task_id])
-    assert result.outcome == "pass", result.checker.subchecks
+    assert result.passed, result.checker.subchecks
+    assert result.stop_reason == StopReason.FINAL_ANSWER
     report = replay_run(engine, result.run_id)
     assert report.ok, report.problems
-    assert report.outcome == "pass"
+    assert report.stop_reason == "final_answer"
     assert queries.tool_trace(engine, result.run_id) == queries.tool_trace(
         engine, report.replay_run_id)
 
@@ -33,8 +35,19 @@ def test_oracle_passes_and_replays_identically(engine, config, task_id):
 @pytest.mark.parametrize("task_id", sorted(BAD_AGENTS))
 def test_bad_agent_fails(engine, config, task_id):
     result = run(engine, config, task_id, BAD_AGENTS[task_id])
-    assert result.outcome == "fail", result.checker.subchecks
+    assert not result.passed, result.checker.subchecks
+    assert result.stop_reason == StopReason.FINAL_ANSWER
     assert replay_run(engine, result.run_id).ok
+
+
+def test_pass_is_decided_by_checker_not_stop_reason(engine):
+    fixed_then_cut_off = run(engine, scripted_config(max_steps=1), "T01", ORACLES["T01"])
+    assert fixed_then_cut_off.stop_reason == StopReason.MAX_STEPS
+    assert fixed_then_cut_off.passed, "the bug is fixed in the sandbox, so the checker passes"
+    confident_but_wrong = run(engine, scripted_config(), "T02",
+                              script(reply(calls=[("finish", {"answer": "8000"})])))
+    assert confident_but_wrong.stop_reason == StopReason.FINAL_ANSWER
+    assert not confident_but_wrong.passed
 
 
 def test_run_log_contents(engine, config):
@@ -61,46 +74,42 @@ def test_run_tests_output_is_normalized(engine, config):
     assert "in <t>s" in test_out and "hl-" not in test_out
 
 
-def test_model_5xx_aborts_under_no_recovery_and_replays(engine, config):
+def test_model_5xx_stops_with_model_error_and_replays(engine, config):
     result = run(engine, config, "T01",
                  [ModelCallError("http_error", "upstream", http_status=503)])
-    assert result.outcome == "aborted"
+    assert (result.stop_reason, result.error_kind) == (StopReason.MODEL_ERROR, "http_error")
+    assert not result.passed
     report = replay_run(engine, result.run_id)
-    assert report.ok and report.outcome == "aborted"
+    assert report.ok and report.stop_reason == "model_error"
 
 
 def test_rate_limit_is_absorbed_outside_the_knobs(engine, config):
     steps = [ModelCallError("rate_limited", "slow down", http_status=429, retry_after=2),
              *ORACLES["T01"]]
     result = run(engine, config, "T01", steps)
-    assert result.outcome == "pass"
+    assert result.passed
     r = queries.get_run(engine, result.run_id)
     assert r.infra_retries == 1 and r.model_calls == 4
     assert replay_run(engine, result.run_id).ok
 
 
-def test_daily_quota_exhaustion_is_infra_error(engine, config):
+def test_daily_quota_exhaustion_is_model_error_with_kind(engine, config):
     result = run(engine, config, "T02",
                  [ModelCallError("quota_exhausted", "daily", http_status=429)])
-    assert result.outcome == "infra_error"
-
-
-def test_context_budget_enforced(engine):
-    result = run(engine, scripted_config(context_budget_tokens=300), "T01", ORACLES["T01"])
-    assert result.loop_status == "context_overflow"
-    assert result.outcome == "context_overflow"
+    assert (result.stop_reason, result.error_kind) == (StopReason.MODEL_ERROR, "quota_exhausted")
 
 
 def test_step_limit(engine):
     result = run(engine, scripted_config(max_steps=2), "T02", ORACLES["T02"])
-    assert result.outcome == "step_limit"
+    assert result.stop_reason == StopReason.MAX_STEPS and not result.passed
+    assert queries.get_run(engine, result.run_id).steps == 2
 
 
 def test_malformed_tool_arguments_become_observations(engine, config):
     steps = script(reply(calls=[("read_file", "{not json")]),
                    reply(calls=[("finish", {"answer": "9443"})]))
     result = run(engine, config, "T02", steps)
-    assert result.outcome == "pass"
+    assert result.passed
     r = queries.get_run(engine, result.run_id)
     assert r.malformed_tool_calls == 1
     bad = next(i for i in queries.timeline(engine, result.run_id) if i["kind"] == "tool_call")
@@ -127,7 +136,7 @@ def test_replay_detects_divergence(engine, config):
     assert not strict.ok and strict.divergences
     assert "first_differing_message" in strict.divergences[0]
     warn = replay_run(engine, result.run_id, strict=False)
-    assert not warn.ok and warn.outcome == "pass" and len(warn.divergences) == 2
+    assert not warn.ok and warn.stop_reason == "final_answer" and len(warn.divergences) == 2
 
 
 def test_replay_refuses_changed_task(engine, config):
@@ -145,7 +154,7 @@ def test_series_resume_is_idempotent(engine, config):
     backend = StatelessScript(ORACLES["T02"])
     first = run_series(task, config, engine=engine, backend=backend, eval_id="e1", repeats=2,
                        mode="scripted")
-    assert [r.outcome for r in first] == ["pass", "pass"]
+    assert [r.passed for r in first] == [True, True]
     again = run_series(task, config, engine=engine, backend=backend, eval_id="e1", repeats=3,
                        mode="scripted")
     assert len(again) == 1, "only the missing repeat runs"
@@ -175,10 +184,10 @@ def test_series_reruns_infra_errors_and_stops_on_quota_guard(engine, config):
     run_series(task, config, engine=engine, backend=StatelessScript([quota]), eval_id="e2",
                repeats=2, mode="scripted")
     rows = queries.list_runs(engine, "e2")
-    assert len(rows) == 1 and rows[0].outcome == "infra_error", "series stops after infra"
+    assert len(rows) == 1 and rows[0].error_kind == "quota_exhausted", "series stops after infra"
     again = run_series(task, config, engine=engine, backend=StatelessScript(ORACLES["T02"]),
                        eval_id="e2", repeats=2, mode="scripted")
-    assert [r.outcome for r in again] == ["pass", "pass"]
+    assert [r.passed for r in again] == [True, True]
     assert sum(r.superseded for r in queries.list_runs(engine, "e2")) == 1
     blocked = run_series(task, config, engine=engine, backend=StatelessScript(ORACLES["T02"]),
                          eval_id="e3", repeats=2, mode="scripted", before_run=lambda: False)

@@ -1,4 +1,4 @@
-"""Orchestrator: sandbox -> loop -> (verifier) -> checker -> metrics. Plus replay and series."""
+"""Orchestrator: sandbox -> loop -> checker -> run log. Plus replay and resumable series."""
 
 from __future__ import annotations
 
@@ -15,13 +15,7 @@ from harnesslab import __version__
 from harnesslab.checking import CheckResult, changed_paths
 from harnesslab.clock import Clock, FakeClock, RealClock
 from harnesslab.config import HarnessConfig, Knobs, Params
-from harnesslab.errors import (
-    ContextOverflow,
-    ModelCallError,
-    ReplayError,
-    ReplayMismatch,
-    RunDeadline,
-)
+from harnesslab.errors import ReplayError, ReplayMismatch
 from harnesslab.model import ModelBackend
 from harnesslab.model.gateway import ModelGateway
 from harnesslab.model.pricing import notional_cost
@@ -32,21 +26,24 @@ from harnesslab.runlog import queries
 from harnesslab.runlog.logger import Observer, RunLogger
 from harnesslab.runlog.schema import new_id
 from harnesslab.runtime import RunContext
+from harnesslab.state import StopReason
 from harnesslab.taskspec import TaskSpec, load_task
 from harnesslab.tools.sandbox import Sandbox
 from harnesslab.types import sha256_hex
 
 MAX_DIFF_CHARS = 20000
+# Provider-side limits: not the harness's fault, so a resumed series runs these repeats again.
+INFRA_ERROR_KINDS = {"rate_limited", "quota_exhausted"}
 
 
 @dataclass
 class RunResult:
     run_id: str
-    outcome: str
-    loop_status: str
+    passed: bool  # decided by the task checker on sandbox state, nothing else
+    stop_reason: StopReason
+    error_kind: str | None
     checker: CheckResult
     final_answer: str | None
-    error: str | None = None
     metrics: dict[str, Any] = field(default_factory=dict)
 
 
@@ -79,14 +76,6 @@ def _final_diff(task: TaskSpec, sandbox: Sandbox) -> str:
     return "".join(chunks)[:MAX_DIFF_CHARS]
 
 
-def _outcome(loop_status: str, checker_passed: bool) -> str:
-    if loop_status == "infra_error":
-        return "infra_error"
-    if checker_passed:
-        return "pass"
-    return "fail" if loop_status == "finished" else loop_status
-
-
 def execute_run(
     task: TaskSpec,
     config: HarnessConfig,
@@ -99,11 +88,9 @@ def execute_run(
     repeat_idx: int = 0,
     seed: int | None = None,
     replay_of: str | None = None,
-    replay_deadline_step: int | None = None,
     clock: Clock | None = None,
     observers: Iterable[Observer] = (),
     keep_sandbox: bool = False,
-    logger_hook: Callable[[RunLogger], None] | None = None,
 ) -> RunResult:
     policies = build_policies(config)
     provider = get_provider(config.provider)
@@ -114,11 +101,9 @@ def execute_run(
                             prompt_version=config.prompt_version)
     if seed is None:
         seed = derive_seed(eval_id or new_id(), config_id, task.id, repeat_idx)
-    clock = clock or (FakeClock() if mode != "record" else RealClock())
+    clock = clock or (RealClock() if mode == "record" else FakeClock())
     run_id = new_id()
     logger = RunLogger(engine, run_id, observers)
-    if logger_hook:
-        logger_hook(logger)
     sandbox = Sandbox.create(task.workspace_dir)
     logger.start(
         eval_id=eval_id, config_id=config_id, task_id=task.id, task_spec_hash=task.spec_hash,
@@ -128,49 +113,41 @@ def execute_run(
     logger.event("run_started", {"task": task.id, "config_id": config_id,
                                  "knobs": config.knobs.model_dump(), "model": config.model,
                                  "provider": config.provider, "mode": mode})
-    loop_status, final, error, verdict_kind = "finished", None, None, None
     try:
         ctx = RunContext(
             config=config, task=task, sandbox=sandbox, logger=logger,
             gateway=ModelGateway(backend, logger, config.provider, clock), policies=policies,
-            provider=provider, seed=seed, clock=clock,
-            replay_deadline_step=replay_deadline_step, replay=mode.startswith("replay"),
+            provider=provider, seed=seed,
         )
-        try:
-            outcome = policies.loop.run(ctx)
-            loop_status, final = outcome.status, outcome.final_answer
-            verdict_kind = policies.verifier.verify(ctx, outcome).kind
-        except ContextOverflow as exc:
-            loop_status = "context_overflow"
-            logger.event("overflow", {"est_tokens": exc.est_tokens, "budget": exc.budget})
-        except RunDeadline:
-            loop_status = "timeout"
-        except ModelCallError as exc:
-            loop_status = "infra_error" if exc.is_infra else "aborted"
-            error = f"model call failed: {exc.kind} {exc.http_status or ''}".strip()
-        check = task.check(sandbox.work, final)
+        policies.loop.run(ctx)
+        state = ctx.state
+        if state.stop_reason is None:
+            raise RuntimeError("loop returned without a stop reason")
+        verdict = policies.verifier.verify(ctx)
+        check = task.check(sandbox.work, state.final_answer)
         logger.event("checker", check.as_dict())
         logger.artifact("final_diff", _final_diff(task, sandbox))
-        outcome_label = _outcome(loop_status, check.passed)
-        m = logger.metrics
-        logger.event("run_finished", {"outcome": outcome_label, "loop_status": loop_status})
+        logger.event("run_finished", {"stop_reason": state.stop_reason.value,
+                                      "error_kind": state.error_kind, "passed": check.passed})
         logger.finish(
-            status="completed", outcome=outcome_label, loop_status=loop_status,
+            status="completed", stop_reason=state.stop_reason.value, error_kind=state.error_kind,
             checker_passed=check.passed, checker_details_json=check.as_dict(),
-            final_answer=final, error_text=error,
-            verifier_verdict=verdict_kind,
-            notional_cost_usd=notional_cost(m.prompt_tokens, m.completion_tokens),
+            final_answer=state.final_answer, verifier_verdict=verdict.kind, steps=state.step,
+            prompt_tokens=state.prompt_tokens, completion_tokens=state.completion_tokens,
+            actual_cost_usd=state.cost_usd,
+            notional_cost_usd=notional_cost(state.prompt_tokens, state.completion_tokens),
         )
-        return RunResult(run_id, outcome_label, loop_status, check, final, error,
+        m = logger.metrics
+        return RunResult(run_id, check.passed, state.stop_reason, state.error_kind, check,
+                         state.final_answer,
                          {"model_calls": m.model_calls, "tool_calls": m.tool_calls,
-                          "steps": m.steps, "prompt_tokens": m.prompt_tokens,
-                          "completion_tokens": m.completion_tokens})
+                          "steps": state.step, "total_tokens": state.total_tokens})
     except ReplayError as exc:
         logger.event("divergence", getattr(exc, "detail", {"error": str(exc)}))
-        logger.finish(status="error", outcome="aborted", error_text=f"replay: {exc}")
+        logger.finish(status="error", error_text=f"replay: {exc}")
         raise
     except Exception as exc:
-        logger.finish(status="error", outcome="aborted", error_text=type(exc).__name__)
+        logger.finish(status="error", error_text=type(exc).__name__)
         raise
     finally:
         if not keep_sandbox:
@@ -184,7 +161,7 @@ class ReplayReport:
     ok: bool
     problems: list[str]
     divergences: list[dict[str, Any]]
-    outcome: str | None = None
+    stop_reason: str | None = None
 
 
 def config_from_row(row: Any) -> HarnessConfig:
@@ -208,37 +185,31 @@ def replay_run(engine: Engine, run_id: str, *, strict: bool = True) -> ReplayRep
     task = load_task(run.task_id)
     if task.spec_hash != run.task_spec_hash:
         raise ReplayMismatch("task fixture or checker changed since recording (spec_hash differs)")
-    calls = queries.recorded_model_calls(engine, run_id)
-    holder: dict[str, RunLogger] = {}
-
-    def on_divergence(detail: dict[str, Any]) -> None:
-        if "logger" in holder:
-            holder["logger"].event("divergence", detail)
-
-    replayer = Replayer(calls, strict=strict, on_divergence=on_divergence)
-    problems: list[str] = []
+    replayer = Replayer(queries.recorded_model_calls(engine, run_id), strict=strict)
+    observed: list[str] = []
     try:
         result = execute_run(
             task, config, engine=engine, backend=replayer, mode="replay_model",
             origin="replay_check", seed=run.seed, replay_of=run_id, clock=FakeClock(),
-            replay_deadline_step=queries.deadline_step(engine, run_id),
-            logger_hook=lambda lg: holder.__setitem__("logger", lg),
+            observers=[lambda e: observed.append(e["run_id"])],
         )
     except ReplayError as exc:
-        replay_id = holder["logger"].run_id if "logger" in holder else None
+        replay_id = observed[0] if observed else None
         return ReplayReport(run_id, replay_id, False, [str(exc)], replayer.divergences)
+    problems: list[str] = []
     if replayer.remaining:
         problems.append(f"{replayer.remaining} recorded model call(s) were not consumed")
-    if result.outcome != run.outcome:
-        problems.append(f"outcome differs: recorded {run.outcome}, replayed {result.outcome}")
-    if result.checker.passed != run.checker_passed:
+    if result.stop_reason != run.stop_reason:
+        problems.append(f"stop reason differs: recorded {run.stop_reason}, "
+                        f"replayed {result.stop_reason}")
+    if result.passed != run.checker_passed:
         problems.append("checker verdict differs")
     if queries.tool_trace(engine, run_id) != queries.tool_trace(engine, result.run_id):
         problems.append("tool call trace differs (name/decision/status/result hash)")
     if replayer.divergences:
         problems.append(f"{len(replayer.divergences)} request divergence(s)")
     return ReplayReport(run_id, result.run_id, not problems, problems, replayer.divergences,
-                        result.outcome)
+                        result.stop_reason.value)
 
 
 def run_series(
@@ -260,7 +231,7 @@ def run_series(
     for i in range(repeats):
         existing = queries.active_cell_run(engine, eval_id, config_id, task.id, i)
         if existing is not None:
-            done = existing.status == "completed" and existing.outcome != "infra_error"
+            done = existing.status == "completed" and existing.error_kind not in INFRA_ERROR_KINDS
             if done and resume:
                 if on_result:
                     on_result(i, None, "skipped (already recorded)")
@@ -274,7 +245,7 @@ def run_series(
                              eval_id=eval_id, repeat_idx=i)
         results.append(result)
         if on_result:
-            on_result(i, result, result.outcome)
-        if result.outcome == "infra_error":
+            on_result(i, result, result.stop_reason.value)
+        if result.error_kind in INFRA_ERROR_KINDS:
             break
     return results

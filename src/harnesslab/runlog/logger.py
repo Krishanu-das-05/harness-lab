@@ -28,19 +28,14 @@ Observer = Callable[[dict[str, Any]], None]
 
 @dataclass
 class RunMetrics:
+    """Logging counters only. Loop state (steps, tokens, cost, stop reason) is in RunState."""
+
     model_calls: int = 0
     tool_calls: int = 0
-    steps: int = 0
-    prompt_tokens: int = 0
-    completion_tokens: int = 0
-    reasoning_tokens: int = 0
     est_prompt_tokens: int = 0
-    actual_cost_usd: float = 0.0
     model_ms: int = 0
     tool_ms: int = 0
-    retries: int = 0
     infra_retries: int = 0
-    faults_injected: int = 0
     permission_denials: int = 0
     approvals_requested: int = 0
     malformed_tool_calls: int = 0
@@ -96,10 +91,6 @@ class RunLogger:
         )
         if response is not None:
             u = response.usage
-            m.prompt_tokens += u.prompt_tokens
-            m.completion_tokens += u.completion_tokens
-            m.reasoning_tokens += u.reasoning_tokens
-            m.actual_cost_usd += u.cost_usd
             row.status = "ok"
             row.response_json = response.raw
             row.provider_returned = response.provider_returned

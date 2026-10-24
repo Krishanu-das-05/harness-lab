@@ -28,18 +28,11 @@ class Knobs(BaseModel):
 
 
 class Params(BaseModel):
+    """Only parameters the current code uses. Future knobs add theirs when they land."""
+
     model_config = ConfigDict(extra="forbid", frozen=True)
     max_steps: int = Field(12, ge=1, le=50)
-    context_budget_tokens: int = Field(16000, ge=256)
-    window_keep_tokens: int = Field(8000, ge=256)
-    compaction_trigger: float = Field(0.7, gt=0, lt=1)
-    max_revisions: int = Field(1, ge=0, le=3)
-    retry_max: int = Field(3, ge=0, le=5)
-    backoff_base_s: float = Field(2.0, ge=0)
-    model_timeout_s: float = Field(90.0, gt=0, le=300)
-    tool_timeout_s: float = Field(20.0, gt=0, le=300)
-    max_tokens: int = Field(2048, ge=64, le=16384)
-    run_wall_clock_s: float = Field(600.0, gt=0, le=600)
+    max_tokens: int = Field(2048, ge=64, le=16384)  # per model call
 
 
 class HarnessConfig(BaseModel):

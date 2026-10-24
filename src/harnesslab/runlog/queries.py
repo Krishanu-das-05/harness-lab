@@ -97,14 +97,6 @@ def tool_trace(engine: Engine, run_id: str) -> list[tuple[str, str, str, str]]:
         return [(r.tool_name, r.decision, r.status, r.result_hash) for r in rows]
 
 
-def deadline_step(engine: Engine, run_id: str) -> int | None:
-    with Session(engine) as s:
-        row = s.scalars(
-            select(EventRow).where(EventRow.run_id == run_id, EventRow.kind == "deadline")
-        ).first()
-        return int(row.payload_json["step"]) if row else None
-
-
 def timeline(engine: Engine, run_id: str) -> list[dict[str, Any]]:
     with Session(engine) as s:
         items: list[dict[str, Any]] = []

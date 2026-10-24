@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, Protocol
 
 if TYPE_CHECKING:
-    from harnesslab.policies.loop import LoopOutcome
     from harnesslab.runtime import RunContext
 
 
@@ -19,11 +18,11 @@ class Verdict:
 class Verifier(Protocol):
     name: str
 
-    def verify(self, ctx: RunContext, outcome: LoopOutcome) -> Verdict: ...
+    def verify(self, ctx: RunContext) -> Verdict: ...
 
 
 class NoVerifier:
     name = "none"
 
-    def verify(self, ctx: RunContext, outcome: LoopOutcome) -> Verdict:
+    def verify(self, ctx: RunContext) -> Verdict:
         return Verdict("skipped")
