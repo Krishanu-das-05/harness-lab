@@ -1,10 +1,11 @@
-"""Knob name -> policy instance. Unimplemented values fail loudly with the planned date."""
+"""Knob name -> policy instance."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
 from harnesslab.config import HarnessConfig
+from harnesslab.policies.context import Compaction, ContextStrategy, FullHistory, SlidingWindow
 from harnesslab.policies.loop import LoopStrategy, PlanExecuteLoop, ReactLoop, SinglePassLoop
 from harnesslab.policies.permissions import (
     AllowAll,
@@ -14,16 +15,9 @@ from harnesslab.policies.permissions import (
     PermissionPolicy,
     SimulatedApprover,
 )
-from harnesslab.policies.recovery import NoRecovery, RecoveryPolicy
-from harnesslab.policies.verification import NoVerifier, Verifier
+from harnesslab.policies.recovery import NoRecovery, RecoveryPolicy, RetryRecovery
+from harnesslab.policies.verification import ModelVerifier, NoVerifier, Verifier
 from harnesslab.tools.registry import ALL_TOOLS
-
-PLANNED = {
-    ("context", "sliding_window"): "Nov 7",
-    ("context", "compaction"): "Nov 7",
-    ("verification", "verifier"): "Nov 14",
-    ("recovery", "retry"): "Nov 14",
-}
 
 
 @dataclass
@@ -31,13 +25,9 @@ class Policies:
     loop: LoopStrategy
     permissions: PermissionPolicy
     approver: Approver | None
+    context: ContextStrategy
     verifier: Verifier
     recovery: RecoveryPolicy
-
-
-def _missing(knob: str, value: str) -> NotImplementedError:
-    when = PLANNED.get((knob, value), "a later session")
-    return NotImplementedError(f"{knob}={value} is not implemented yet (planned: {when})")
 
 
 def _allowlist(config: HarnessConfig) -> Allowlist:
@@ -55,16 +45,13 @@ def build_policies(config: HarnessConfig) -> Policies:
         "allowlist": lambda: _allowlist(config),
         "ask_first": lambda: AskFirst(),
     }
-    if k.context != "full":  # "full" = RunContext.prepare_messages pass-through
-        raise _missing("context", k.context)
-    if k.verification != "none":
-        raise _missing("verification", k.verification)
-    if k.recovery != "none":
-        raise _missing("recovery", k.recovery)
+    contexts = {"full": FullHistory, "sliding_window": SlidingWindow, "compaction": Compaction}
+    verifiers = {"none": NoVerifier, "verifier": ModelVerifier}
     return Policies(
         loop=loops[k.loop](),
         permissions=perms[k.permissions](),
         approver=SimulatedApprover() if k.permissions == "ask_first" else None,
-        verifier=NoVerifier(),
-        recovery=NoRecovery(),
+        context=contexts[k.context](),
+        verifier=verifiers[k.verification](),
+        recovery=RetryRecovery(config.params) if k.recovery == "retry" else NoRecovery(),
     )

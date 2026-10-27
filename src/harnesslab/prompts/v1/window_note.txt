@@ -1,0 +1,2 @@
+[$count earlier messages were removed to fit the context budget. Re-read files if you need
+details from them.]

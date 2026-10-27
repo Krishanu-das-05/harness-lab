@@ -40,6 +40,8 @@ class RunMetrics:
     approvals_requested: int = 0
     malformed_tool_calls: int = 0
     divergences: int = 0
+    retries: int = 0
+    faults_injected: int = 0
 
 
 class RunLogger:
@@ -114,6 +116,8 @@ class RunLogger:
             }
         else:
             assert error is not None
+            if error.kind == "injected":
+                m.faults_injected += 1
             row.status = error.kind
             row.http_status = error.http_status
             row.error_message = error.message
@@ -171,6 +175,10 @@ class RunLogger:
             self.metrics.divergences += 1
         elif kind == "infra_retry":
             self.metrics.infra_retries += 1
+        elif kind == "retry":
+            self.metrics.retries += 1
+        elif kind == "fault_injected":
+            self.metrics.faults_injected += 1
         self._add(EventRow(run_id=self.run_id, seq=seq, kind=kind, payload_json=payload))
         self._emit(seq, kind, payload)
         return seq

@@ -1,0 +1,23 @@
+# Baseline with one knob changed: recovery = retry (retry with backoff and tight timeouts).
+name = "recovery_retry"
+provider = "openrouter"
+model = "nvidia/nemotron-3-ultra-550b-a55b:free"
+prompt_version = "v1"
+
+[knobs]
+loop = "react"
+permissions = "allow_all"
+context = "full"
+verification = "none"
+recovery = "retry"
+
+[params]
+max_steps = 12
+max_tokens = 2048
+max_run_tokens = 150000
+max_run_cost_usd = 0.01
+max_retries = 2
+backoff_base_s = 2.0
+backoff_max_s = 30.0
+model_timeout_s = 60.0
+tool_timeout_s = 30.0

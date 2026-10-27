@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from harnesslab.checking import IGNORED, CheckResult
+from harnesslab.faults import validate_profile
 from harnesslab.policies.permissions import validate_rules
 from harnesslab.tools.registry import ALL_TOOLS
 from harnesslab.types import sha256_hex
@@ -78,6 +79,7 @@ def _from_dir(d: Path) -> TaskSpec:
         raise ValueError(f"{d.name}: unknown tools {unknown}")
     try:
         validate_rules(data.get("approver_rules", {}), ALL_TOOLS)
+        validate_profile(data.get("fault_profile", {}))
     except ValueError as exc:
         raise ValueError(f"{d.name}: {exc}") from None
     return TaskSpec(

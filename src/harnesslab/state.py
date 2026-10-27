@@ -43,3 +43,9 @@ class RunState:
         if self.stop_reason is None:
             self.stop_reason = reason
             self.error_kind = error_kind
+
+    def resume(self) -> None:
+        """Clear the stop so the loop can continue (only after a verifier FAIL verdict).
+        The previous final answer stays until the loop produces a new one."""
+        self.stop_reason = None
+        self.error_kind = None

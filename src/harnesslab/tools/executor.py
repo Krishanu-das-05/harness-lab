@@ -45,10 +45,17 @@ def execute_tool(call: ToolCall, ctx: RunContext) -> ToolResult:
             result = ToolResult("denied", f"Permission denied: {reason or 'not allowed by policy'}")
         else:
             timeout = ctx.policies.recovery.timeouts.tool_s
+
+            def invoke() -> str:
+                try:
+                    ctx.tool_faults.check(call.name)
+                except ToolTimeout as fault:
+                    ctx.logger.event("fault_injected", {"tool": call.name, "error": str(fault)})
+                    raise
+                return spec.fn(ctx.sandbox, call.arguments, timeout)
+
             try:
-                text = ctx.policies.recovery.call_tool(
-                    lambda: spec.fn(ctx.sandbox, call.arguments, timeout), ctx
-                )
+                text = ctx.policies.recovery.call_tool(invoke, ctx)
                 result = ToolResult("ok", text)
             except ToolTimeout as exc:
                 result = ToolResult("timeout", f"Error: {exc}")

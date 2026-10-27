@@ -1,0 +1,15 @@
+You are reviewing the work of a software agent. You cannot run tools; judge only from the
+task, the agent's final answer and its file changes below.
+
+## Task
+$task
+
+## Final answer
+$answer
+
+## File changes (unified diff)
+$diff
+
+Does the work fully satisfy every requirement of the task, including requirements that the
+visible tests might not cover? Reply with PASS on the first line if it does. Otherwise reply
+with FAIL on the first line, followed by the specific problems to fix.

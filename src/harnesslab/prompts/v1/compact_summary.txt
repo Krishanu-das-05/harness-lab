@@ -1,0 +1,2 @@
+Summary of your earlier work (older messages were compacted to fit the context budget):
+$summary

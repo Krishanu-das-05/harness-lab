@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import re
 import shutil
 import tempfile
@@ -41,6 +42,23 @@ def changed_paths(fixture: Path, workspace: Path) -> set[str]:
     """Paths added, removed or modified relative to the original fixture."""
     a, b = tree_hashes(fixture), tree_hashes(workspace)
     return {p for p in a.keys() | b.keys() if a.get(p) != b.get(p)}
+
+
+def _lines(path: Path) -> list[str]:
+    try:
+        return path.read_text(encoding="utf-8").replace("\r\n", "\n").splitlines(True)
+    except (FileNotFoundError, UnicodeDecodeError):
+        return []
+
+
+def unified_diff(fixture: Path, workspace: Path, limit: int) -> str:
+    """Unified diff of the workspace against the original fixture, capped at `limit` chars."""
+    chunks: list[str] = []
+    for rel in sorted(changed_paths(fixture, workspace)):
+        chunks.extend(difflib.unified_diff(
+            _lines(fixture / rel), _lines(workspace / rel), f"a/{rel}", f"b/{rel}"
+        ))
+    return "".join(chunks)[:limit]
 
 
 def extract_ints(text: str | None) -> set[int]:

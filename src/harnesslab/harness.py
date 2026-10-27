@@ -2,25 +2,25 @@
 
 from __future__ import annotations
 
-import difflib
 import subprocess
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
 from sqlalchemy import Engine
 
 from harnesslab import __version__
-from harnesslab.checking import CheckResult, changed_paths
+from harnesslab.checking import CheckResult
 from harnesslab.clock import Clock, FakeClock, RealClock
 from harnesslab.config import HarnessConfig, Knobs, Params
 from harnesslab.errors import ReplayError, ReplayMismatch
+from harnesslab.faults import FaultyBackend
 from harnesslab.model import ModelBackend
 from harnesslab.model.gateway import ModelGateway
 from harnesslab.model.pricing import notional_cost
 from harnesslab.model.providers import get_provider
 from harnesslab.model.replayer import Replayer
+from harnesslab.policies.verification import run_agent
 from harnesslab.registry import build_policies
 from harnesslab.runlog import queries
 from harnesslab.runlog.logger import Observer, RunLogger
@@ -58,22 +58,6 @@ def git_sha() -> str | None:
         return out.stdout.strip() or None if out.returncode == 0 else None
     except (OSError, subprocess.SubprocessError):
         return None
-
-
-def _lines(path: Path) -> list[str]:
-    try:
-        return path.read_text(encoding="utf-8").replace("\r\n", "\n").splitlines(True)
-    except (FileNotFoundError, UnicodeDecodeError):
-        return []
-
-
-def _final_diff(task: TaskSpec, sandbox: Sandbox) -> str:
-    chunks: list[str] = []
-    for rel in sorted(changed_paths(task.workspace_dir, sandbox.work)):
-        chunks.extend(difflib.unified_diff(
-            _lines(task.workspace_dir / rel), _lines(sandbox.work / rel), f"a/{rel}", f"b/{rel}"
-        ))
-    return "".join(chunks)[:MAX_DIFF_CHARS]
 
 
 HEADER_FORMAT = "harnesslab.run/1"
@@ -136,20 +120,21 @@ def execute_run(
         harness_version=__version__, git_sha=header["git_sha"],
     )
     logger.event("run_started", header)
+    if task.fault_profile.get("model_errors") and mode != "replay_model":
+        backend = FaultyBackend(backend, task.fault_profile)
     try:
         ctx = RunContext(
             config=config, task=task, sandbox=sandbox, logger=logger,
             gateway=ModelGateway(backend, logger, config.provider, clock), policies=policies,
             provider=provider, seed=seed,
         )
-        policies.loop.run(ctx)
+        verdict = run_agent(ctx)
         state = ctx.state
         if state.stop_reason is None:
             raise RuntimeError("loop returned without a stop reason")
-        verdict = policies.verifier.verify(ctx)
         check = task.check(sandbox.work, state.final_answer)
         logger.event("checker", check.as_dict())
-        logger.artifact("final_diff", _final_diff(task, sandbox))
+        logger.artifact("final_diff", ctx.workspace_diff(MAX_DIFF_CHARS))
         logger.event("run_finished", {"stop_reason": state.stop_reason.value,
                                       "error_kind": state.error_kind, "passed": check.passed})
         logger.finish(

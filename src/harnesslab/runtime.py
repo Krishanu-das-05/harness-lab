@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from harnesslab.checking import unified_diff
 from harnesslab.config import HarnessConfig
+from harnesslab.faults import ToolFaults
 from harnesslab.model.gateway import ModelGateway
 from harnesslab.model.providers import ProviderConfig
 from harnesslab.policies.tokens import estimate_tokens
@@ -40,6 +42,7 @@ class RunContext:
         self.policies = policies
         self.provider = provider
         self.seed = seed
+        self.tool_faults = ToolFaults(task.fault_profile)
         self.state = RunState(messages=self.initial_messages())
 
     def initial_messages(self) -> list[dict[str, Any]]:
@@ -63,18 +66,30 @@ class RunContext:
         return [ALL_TOOLS[name].schema() for name in self.task.toolset]
 
     def prepare_messages(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Input messages for the next model call. Context strategies plug in here (Nov 7).
+        """Input messages for the next model call, shaped by the context strategy."""
+        return self.policies.context.prepare(messages, self)
 
-        Pass-through for now: the model sees the full history.
-        """
-        return list(messages)
+    def workspace_diff(self, limit: int) -> str:
+        return unified_diff(self.task.workspace_dir, self.sandbox.work, limit)
 
     def chat(self, *, purpose: Purpose, tools: list[dict[str, Any]] | None = None) -> ModelResponse:
-        messages = self.prepare_messages(self.state.messages)
+        return self.complete(self.prepare_messages(self.state.messages), purpose=purpose,
+                             tools=tools)
+
+    def complete(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        purpose: Purpose,
+        tools: list[dict[str, Any]] | None = None,
+        max_tokens: int | None = None,
+    ) -> ModelResponse:
+        """One model call (with the recovery policy) on exactly these messages; usage is
+        added to the run's token and cost totals."""
         req = ModelRequest(
             model=self.config.model, messages=messages, tools=tools,
-            temperature=0.0, max_tokens=self.config.params.max_tokens, seed=self.seed,
-            extra=dict(self.provider.extra_body),
+            temperature=0.0, max_tokens=max_tokens or self.config.params.max_tokens,
+            seed=self.seed, extra=dict(self.provider.extra_body),
         )
         resp = self.policies.recovery.call_model(lambda: self.gateway.call(req, purpose), self)
         usage = resp.usage

@@ -46,16 +46,34 @@ class Params(BaseModel):
     max_plan_steps: int = Field(6, ge=1, le=10)
     max_turns_per_plan_step: int = Field(4, ge=1, le=10)
     allowlist_tools: list[str] = Field(default_factory=lambda: list(DEFAULT_ALLOWLIST))
+    context_budget_tokens: int = Field(6000, ge=1_000)  # estimated prompt tokens per call
+    compact_keep_units: int = Field(2, ge=1, le=10)  # newest history units kept verbatim
+    compact_max_tokens: int = Field(512, ge=64, le=4096)  # summary length cap
+    max_verify_rounds: int = Field(1, ge=0, le=3)  # feedback rounds after a "fail" verdict
+    max_retries: int = Field(2, ge=0, le=5)  # per model call / tool call
+    backoff_base_s: float = Field(2.0, ge=0)
+    backoff_max_s: float = Field(30.0, ge=0)
+    model_timeout_s: float = Field(60.0, gt=0, le=300)
+    tool_timeout_s: float = Field(30.0, gt=0, le=300)
 
 
 KNOB_PARAMS: dict[tuple[str, str], tuple[str, ...]] = {
     ("loop", "plan_execute"): ("max_plan_steps", "max_turns_per_plan_step"),
     ("permissions", "allowlist"): ("allowlist_tools",),
+    ("context", "sliding_window"): ("context_budget_tokens",),
+    ("context", "compaction"): ("context_budget_tokens", "compact_keep_units",
+                                "compact_max_tokens"),
+    ("verification", "verifier"): ("max_verify_rounds",),
+    ("recovery", "retry"): ("max_retries", "backoff_base_s", "backoff_max_s", "model_timeout_s",
+                            "tool_timeout_s"),
 }
 # Prompt files (by stem) that only some knob values use. Every other file is shared.
 KNOB_PROMPTS: dict[tuple[str, str], tuple[str, ...]] = {
     ("loop", "single_pass"): ("single_pass",),
     ("loop", "plan_execute"): ("plan", "plan_step", "plan_done"),
+    ("context", "sliding_window"): ("window_note",),
+    ("context", "compaction"): ("window_note", "compact", "compact_summary"),
+    ("verification", "verifier"): ("verify", "verify_feedback"),
 }
 
 
@@ -96,6 +114,12 @@ class HarnessConfig(BaseModel):
             "params": self.identity_params,
         }
         return sha256_hex(canonical_json(identity))[:12]
+
+    @property
+    def max_model_calls(self) -> int:
+        """Worst-case model requests of one run (gateway 429 retries excluded)."""
+        per_step = 1 + (self.params.max_retries if self.knobs.recovery == "retry" else 0)
+        return self.params.max_steps * per_step
 
     def with_model(self, provider: str, model: str) -> HarnessConfig:
         return self.model_copy(update={"provider": provider, "model": model})

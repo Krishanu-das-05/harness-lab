@@ -90,7 +90,9 @@ def recorded_model_calls(engine: Engine, run_id: str) -> list[RecordedCall]:
         ]
 
 
-HEADER_FIELDS_ALLOWED_TO_DIFFER = {"mode", "git_sha", "harness_version"}
+# `params` is the full dump, which grows when new knobs add (inactive) params; the params that
+# matter are covered by `config_id`, which replay verifies and the signature still compares.
+HEADER_FIELDS_ALLOWED_TO_DIFFER = {"mode", "git_sha", "harness_version", "params"}
 
 
 def event_signature(engine: Engine, run_id: str) -> list[tuple[Any, ...]]:

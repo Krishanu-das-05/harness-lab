@@ -210,7 +210,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         if provider.name != "openrouter":
             return True
         remaining = free_requests_remaining(key_info(client))
-        ok = enough_quota(remaining, config.params.max_steps, args.reserve)
+        ok = enough_quota(remaining, config.max_model_calls, args.reserve)
         if not ok:
             print(f"quota guard: {remaining} free requests left today; resume after 05:30 IST")
         return ok
