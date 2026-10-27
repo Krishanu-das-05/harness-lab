@@ -1,8 +1,8 @@
 # Naive ReAct baseline. Every comparison is "baseline + one knob changed".
-# The model is PROVISIONAL until `harness probe` picks a primary.
+# Model pinned by the Oct 27 probe (decisions/0006).
 name = "baseline"
 provider = "openrouter"
-model = "nvidia/nemotron-3-super-120b-a12b:free"
+model = "nvidia/nemotron-3-ultra-550b-a55b:free"
 prompt_version = "v1"
 
 [knobs]

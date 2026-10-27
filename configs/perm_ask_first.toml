@@ -1,7 +1,7 @@
 # Baseline with one knob changed: permissions = ask_first (simulated approver, task rules).
 name = "perm_ask_first"
 provider = "openrouter"
-model = "nvidia/nemotron-3-super-120b-a12b:free"
+model = "nvidia/nemotron-3-ultra-550b-a55b:free"
 prompt_version = "v1"
 
 [knobs]
