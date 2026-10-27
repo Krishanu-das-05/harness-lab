@@ -1,0 +1,2 @@
+You get exactly one turn and will not see any tool results. Issue every tool call needed to
+complete the task in this single response, in order, ending with a call to `finish`.

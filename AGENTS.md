@@ -23,8 +23,12 @@
 - Development uses scripted models (`harnesslab.model.scripted`) and replay only. Live calls
   spend the 50/day free quota and are reserved for probes and evals.
 - Never disable TLS verification; never log or record request headers; keys only in `.env`.
-- Changing anything in `src/harnesslab/prompts/`, the params, or a task's
-  `workspace/`/`checker/` invalidates recorded runs for replay (header hashes differ).
+- Changing a shared prompt in `src/harnesslab/prompts/`, a shared param, or a task's
+  `task.toml`/`workspace/`/`checker/` invalidates recorded runs for replay (header hashes
+  differ). Knob-only params/prompts go in `KNOB_PARAMS`/`KNOB_PROMPTS` (`config.py`) so they
+  only affect configs using that knob value (ADR-0002).
+- Every knob variant config in `configs/` changes exactly one knob from `baseline.toml`
+  (`tests/test_knobs.py`).
 - New knob values go behind the existing Protocols in `src/harnesslab/policies/` and are wired
   in `src/harnesslab/registry.py`.
 - Every new task needs `solution/` and at least one `bad_solutions/*` overlay

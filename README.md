@@ -4,8 +4,8 @@ The same set of tasks runs through different coded **agent harnesses** — the l
 model: loop, tool permissions, context management, verification and error recovery — and the
 results are compared with deterministic evals. Every variant is implemented from scratch.
 
-> **Status (2026-10-20): foundations only.** No eval results yet. Everything below marked
-> *planned* does not exist yet; this box is updated every week.
+> **Status (2026-10-27): loop and permission knobs done.** No eval results yet. Everything
+> below marked *planned* does not exist yet; this box is updated every week.
 
 | Area | Status |
 |---|---|
@@ -15,11 +15,12 @@ results are compared with deterministic evals. Every variant is implemented from
 | Tools + sandbox (path confinement, guarded child processes) | done |
 | Tasks T01–T03 with deterministic, self-tested checkers | done |
 | `harness run --eval --repeats --resume` (resumable series + quota guard) | done |
-| Free-model probe + first live baseline runs | next (needs an OpenRouter key) |
-| Single-pass / plan-then-execute loops, allowlist / ask-first permissions | planned (Oct 31) |
-| Eval runner with certification, hosted React UI | planned (Oct 25–31) |
+| Single-pass / plan-then-execute loops, allowlist / ask-first permissions | done |
+| Free-model probe + first live baseline runs | next |
+| Eval runner with certification + statistics, FastAPI read API | planned (Nov 2–9) |
 | Sliding window / compaction, verifier, retry + timeouts, tasks T04–T10 | planned (Nov 7–14) |
-| "Ask the Lab" assistant | planned (Nov 21) |
+| React UI (results matrix, run timeline, replay player), publish to Neon | planned (Nov 9–16) |
+| "Ask the Lab" assistant, Groq live demo, hosting | planned (Nov 17–23) |
 
 ## The five knobs
 
@@ -33,6 +34,9 @@ results are compared with deterministic evals. Every variant is implemented from
 
 A config is five policy names + parameters + model + prompt version, identified by a hash
 (`config_id`). The baseline is a naive agent: `react / allow_all / full / none / none`.
+Each file in `configs/` other than the baseline changes exactly one knob. Parameters and
+prompt files that only one knob value uses count toward `config_id` only when that value is
+active ([decisions/0002](decisions/0002-config-identity-scoped-to-active-knobs.md)).
 
 ## Quick start
 

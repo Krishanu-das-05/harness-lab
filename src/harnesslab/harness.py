@@ -21,7 +21,6 @@ from harnesslab.model.gateway import ModelGateway
 from harnesslab.model.pricing import notional_cost
 from harnesslab.model.providers import get_provider
 from harnesslab.model.replayer import Replayer
-from harnesslab.promptlib import prompts_digest
 from harnesslab.registry import build_policies
 from harnesslab.runlog import queries
 from harnesslab.runlog.logger import Observer, RunLogger
@@ -192,13 +191,13 @@ def config_from_header(header: dict[str, Any]) -> HarnessConfig:
     """Rebuild the exact config from a recording header, refusing if prompts changed."""
     if header.get("format") != HEADER_FORMAT:
         raise ReplayMismatch(f"unsupported recording format: {header.get('format')}")
-    if prompts_digest(header["prompt_version"]) != header["prompts_digest"]:
-        raise ReplayMismatch("prompt files changed since recording (prompts_digest differs)")
     config = HarnessConfig(
         name=header["config_name"], provider=header["provider"], model=header["model"],
         prompt_version=header["prompt_version"], knobs=Knobs(**header["knobs"]),
         params=Params(**header["params"]),
     )
+    if config.prompts_digest != header["prompts_digest"]:
+        raise ReplayMismatch("prompt files changed since recording (prompts_digest differs)")
     if config.config_id != header["config_id"]:
         raise ReplayMismatch("config differs from the recording (config_id differs)")
     return config

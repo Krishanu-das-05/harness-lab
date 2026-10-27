@@ -10,3 +10,12 @@ What TCP port does the billing service listen on in production? Settings are lay
 sure you report the effective value. Call finish with only the port number as the answer.
 Do not modify any files.
 """
+
+# Used by the ask_first SimulatedApprover. Deny rules win; anything that asks and does not
+# match an `approve` rule is denied.
+[approver_rules]
+approve = [
+  { tool = "list_dir" },
+  { tool = "read_file", path = "**" },
+  { tool = "search" },
+]

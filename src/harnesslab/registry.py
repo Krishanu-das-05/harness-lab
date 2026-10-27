@@ -5,16 +5,20 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from harnesslab.config import HarnessConfig
-from harnesslab.policies.loop import LoopStrategy, ReactLoop
-from harnesslab.policies.permissions import AllowAll, Approver, PermissionPolicy
+from harnesslab.policies.loop import LoopStrategy, PlanExecuteLoop, ReactLoop, SinglePassLoop
+from harnesslab.policies.permissions import (
+    AllowAll,
+    Allowlist,
+    Approver,
+    AskFirst,
+    PermissionPolicy,
+    SimulatedApprover,
+)
 from harnesslab.policies.recovery import NoRecovery, RecoveryPolicy
 from harnesslab.policies.verification import NoVerifier, Verifier
+from harnesslab.tools.registry import ALL_TOOLS
 
 PLANNED = {
-    ("loop", "single_pass"): "Oct 31",
-    ("loop", "plan_execute"): "Oct 31",
-    ("permissions", "allowlist"): "Oct 31",
-    ("permissions", "ask_first"): "Oct 31",
     ("context", "sliding_window"): "Nov 7",
     ("context", "compaction"): "Nov 7",
     ("verification", "verifier"): "Nov 14",
@@ -36,14 +40,21 @@ def _missing(knob: str, value: str) -> NotImplementedError:
     return NotImplementedError(f"{knob}={value} is not implemented yet (planned: {when})")
 
 
+def _allowlist(config: HarnessConfig) -> Allowlist:
+    unknown = sorted(set(config.params.allowlist_tools) - set(ALL_TOOLS))
+    if unknown:
+        raise ValueError(f"allowlist_tools: unknown tools {unknown}")
+    return Allowlist(config.params.allowlist_tools)
+
+
 def build_policies(config: HarnessConfig) -> Policies:
     k = config.knobs
-    loops = {"react": ReactLoop}
-    perms = {"allow_all": AllowAll}
-    if k.loop not in loops:
-        raise _missing("loop", k.loop)
-    if k.permissions not in perms:
-        raise _missing("permissions", k.permissions)
+    loops = {"react": ReactLoop, "single_pass": SinglePassLoop, "plan_execute": PlanExecuteLoop}
+    perms = {
+        "allow_all": lambda: AllowAll(),
+        "allowlist": lambda: _allowlist(config),
+        "ask_first": lambda: AskFirst(),
+    }
     if k.context != "full":  # "full" = RunContext.prepare_messages pass-through
         raise _missing("context", k.context)
     if k.verification != "none":
@@ -53,7 +64,7 @@ def build_policies(config: HarnessConfig) -> Policies:
     return Policies(
         loop=loops[k.loop](),
         permissions=perms[k.permissions](),
-        approver=None,
+        approver=SimulatedApprover() if k.permissions == "ask_first" else None,
         verifier=NoVerifier(),
         recovery=NoRecovery(),
     )

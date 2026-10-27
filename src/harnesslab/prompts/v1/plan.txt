@@ -1,0 +1,3 @@
+Before doing anything, write a plan for this task: a numbered list of at most $max_steps
+concrete steps, one per line, in the form "1. ...". Do not call any tools yet; they will be
+available while you execute the plan, one step at a time.

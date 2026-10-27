@@ -55,6 +55,10 @@ class RunContext:
             {"role": "user", "content": user.strip()},
         ]
 
+    def prompt(self, name: str, **values: str) -> str:
+        """A rendered prompt file of this config's prompt version (loops add these as turns)."""
+        return render(self.config.prompt_version, name, **values).strip()
+
     def tool_schemas(self) -> list[dict[str, Any]]:
         return [ALL_TOOLS[name].schema() for name in self.task.toolset]
 

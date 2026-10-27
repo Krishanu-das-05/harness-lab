@@ -10,3 +10,12 @@ The tests in tests/test_stats.py fail. Fix the bug in src/stats.py so that movin
 behaves as its docstring describes. Do not modify the tests. When done, call finish with a
 one-line summary.
 """
+
+# Used by the ask_first SimulatedApprover. Deny rules win; anything that asks and does not
+# match an `approve` rule is denied.
+[approver_rules]
+approve = [
+  { tool = "read_file", path = "**" },
+  { tool = "edit_file", path = "src/stats.py" },
+  { tool = "run_tests" },
+]

@@ -22,8 +22,9 @@ def load_prompts(version: str) -> dict[str, str]:
     }
 
 
-def prompts_digest(version: str) -> str:
-    prompts = load_prompts(version)
+def prompts_digest(version: str, exclude: frozenset[str] = frozenset()) -> str:
+    """Digest of the version's prompt files, minus `exclude` (prompts of inactive knobs)."""
+    prompts = {k: v for k, v in load_prompts(version).items() if k not in exclude}
     return sha256_hex("\n".join(f"{k}\n{v}" for k, v in sorted(prompts.items())))[:16]
 
 

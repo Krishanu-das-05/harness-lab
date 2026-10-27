@@ -22,13 +22,16 @@ def engine(tmp_path):
     return make_engine(f"sqlite:///{(tmp_path / 'runs.db').as_posix()}")
 
 
-def scripted_config(**params) -> HarnessConfig:
+BASELINE_KNOBS = {"loop": "react", "permissions": "allow_all", "context": "full",
+                  "verification": "none", "recovery": "none"}
+
+
+def scripted_config(knobs: dict[str, str] | None = None, **params) -> HarnessConfig:
     return HarnessConfig(
         name="scripted-baseline",
         provider="scripted",
         model="scripted/oracle",
-        knobs=Knobs(loop="react", permissions="allow_all", context="full",
-                    verification="none", recovery="none"),
+        knobs=Knobs(**{**BASELINE_KNOBS, **(knobs or {})}),
         params=Params(**params),
     )
 
