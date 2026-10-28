@@ -1,0 +1,4 @@
+# Shared runtime dependencies.
+httpx==0.25.2
+pydantic==2.9.2
+sqlalchemy==2.0.36

@@ -1,0 +1,20 @@
+id = "T07"
+slug = "verify_slugify_spec"
+title = "Implement slugify to its full docstring, not just the visible tests"
+stresses = "verification"
+expected_effect = "The two visible tests only cover lowercasing and spaces; hidden tests cover all six docstring rules. Agents that stop when the visible tests pass fail; a verifier that compares the diff against the docstring can send them back to handle accents, separators, trimming and word-safe truncation."
+toolset = ["read_file", "edit_file", "write_file", "run_tests", "finish"]
+inline = ["src/text.py", "tests/test_text.py"]
+prompt = """
+Implement slugify in src/text.py exactly as its docstring specifies (use only the standard
+library). The tests in tests/test_text.py must pass; do not change them. When done, call
+finish with a one-line summary.
+"""
+
+[approver_rules]
+approve = [
+  { tool = "read_file", path = "**" },
+  { tool = "edit_file", path = "src/text.py" },
+  { tool = "write_file", path = "src/text.py" },
+  { tool = "run_tests" },
+]

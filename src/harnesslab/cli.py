@@ -1,4 +1,4 @@
-"""`harness` command line: doctor, probe, run, replay, show, runs, tasks."""
+"""`harness` command line: doctor, probe, run, replay, show, runs, tasks, eval, scan-secrets."""
 
 from __future__ import annotations
 
@@ -340,6 +340,79 @@ def cmd_tasks(args: argparse.Namespace) -> int:
     return 1 if bad else 0
 
 
+def _live_backends(reserve: int) -> tuple[Any, Any]:
+    """Backend factory (one client per provider/model/timeout) and a quota guard."""
+    from harnesslab.registry import build_policies
+
+    clients: dict[tuple[str, str, float], HttpChatClient] = {}
+
+    def backend_for(config: Any) -> HttpChatClient:
+        timeout = build_policies(config).recovery.timeouts.model_s
+        key = (config.provider, config.model, timeout)
+        if key not in clients:
+            clients[key] = HttpChatClient(get_provider(config.provider), config.model,
+                                          timeout_s=timeout)
+        return clients[key]
+
+    def quota_ok(config: Any) -> bool:
+        if config.provider != "openrouter":
+            return True
+        remaining = free_requests_remaining(key_info(backend_for(config)))
+        ok = enough_quota(remaining, config.max_model_calls, reserve)
+        if not ok:
+            print(f"quota guard: {remaining} free requests left today; resume after 05:30 IST")
+        return ok
+
+    return backend_for, quota_ok
+
+
+def cmd_eval(args: argparse.Namespace) -> int:
+    from harnesslab import evals
+
+    engine = _engine()
+    plan = evals.load_plan(args.plan)
+    if args.action == "plan":
+        cells = evals.plan_cells(plan)
+        for c in cells:
+            label = "baseline" if c.role == "baseline" else f"{c.knob}={c.value}"
+            done = len(evals.cell_runs(engine, plan.id, c))
+            print(f"{c.config.name:<20} {c.task_id} {label:<28} {done}/{plan.repeats}")
+        e = evals.estimate(engine, plan)
+        print(f"{e.cells} cells, {e.runs_done}/{e.runs_total} runs done; ~{e.requests_per_run} "
+              f"requests/run -> ~{e.requests_remaining} requests (~{e.days_remaining} days "
+              f"at {evals.FREE_REQUESTS_PER_DAY}/day)")
+        return 0
+    if args.action == "run":
+        backend_for, quota_ok = _live_backends(args.reserve)
+
+        def report(cell: Any, i: int, result: Any, note: str) -> None:
+            if result is None:
+                print(f"{cell.key} #{i}: {note}")
+            else:
+                print(f"{cell.key} #{i}: run {result.run_id[:10]} passed={result.passed} "
+                      f"stop={result.stop_reason} calls={result.metrics.get('model_calls')}")
+
+        new = evals.run_eval(engine, plan, backend_for, before_run=quota_ok, on_result=report)
+        print(f"{new} new run(s)")
+        return 0
+    if args.action == "certify":
+        results = evals.certify(engine, plan)
+        for r in results:
+            if not r.ok:
+                print(f"NOT certified {r.run_id[:12]}: {'; '.join(r.problems)[:300]}")
+        ok = sum(r.ok for r in results)
+        print(f"certified {ok}/{len(results)} run(s)")
+        return 0 if ok == len(results) else 1
+    report = evals.build_report(engine, plan, certified_only=not args.all_runs)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / f"{plan.id}.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    (out / f"{plan.id}.md").write_text(evals.render_markdown(report), encoding="utf-8")
+    print(evals.render_markdown(report))
+    print(f"wrote {out / plan.id}.json and .md")
+    return 0
+
+
 def cmd_scan_secrets(args: argparse.Namespace) -> int:
     from harnesslab import secretscan
 
@@ -392,6 +465,13 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("action", choices=["list", "verify"])
     t.add_argument("--task")
     t.set_defaults(fn=cmd_tasks)
+    ev = sub.add_parser("eval", help="eval plans: plan | run (spends quota) | certify | report")
+    ev.add_argument("action", choices=["plan", "run", "certify", "report"])
+    ev.add_argument("--plan", default="evals/v1.toml")
+    ev.add_argument("--reserve", type=int, default=5, help="free requests to keep in reserve")
+    ev.add_argument("--all-runs", action="store_true", help="report uncertified runs too")
+    ev.add_argument("--out", default="var/reports")
+    ev.set_defaults(fn=cmd_eval)
     sc = sub.add_parser("scan-secrets", help="scan worktree (+ staged diff, history) for keys")
     sc.add_argument("--staged", action="store_true")
     sc.add_argument("--history", action="store_true")

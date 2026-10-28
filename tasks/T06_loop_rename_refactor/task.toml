@@ -1,0 +1,22 @@
+id = "T06"
+slug = "loop_rename_refactor"
+title = "Rename a function across a package and its tests"
+stresses = "loop"
+expected_effect = "Five call sites in four files, none shown up front. ReAct finds them with search and fixes them one by one; plan_execute does well if its plan includes a search step; single_pass sees only the file tree and cannot produce exact edits, so it fails."
+toolset = ["list_dir", "read_file", "search", "edit_file", "run_tests", "finish"]
+inline = []
+prompt = """
+Rename the function calc_total to compute_total everywhere in this project: its definition,
+every call site and import, the package's __all__, and the tests. Do not keep an alias under
+the old name. Run the tests to confirm, then call finish with a one-line summary.
+"""
+
+[approver_rules]
+approve = [
+  { tool = "list_dir" },
+  { tool = "read_file", path = "**" },
+  { tool = "search" },
+  { tool = "edit_file", path = "pkg/**" },
+  { tool = "edit_file", path = "tests/**" },
+  { tool = "run_tests" },
+]

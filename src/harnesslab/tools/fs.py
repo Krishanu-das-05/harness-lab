@@ -11,7 +11,7 @@ from harnesslab.tools.base import ToolSpec, obj
 from harnesslab.tools.sandbox import IGNORED_NAMES, Sandbox
 
 MAX_READ_LINES = 200
-MAX_READ_BYTES = 8 * 1024
+MAX_READ_BYTES = 5500  # below normalize.MAX_RESULT_CHARS, so a read is never cut in the middle
 MAX_WRITE_BYTES = 100 * 1024
 MAX_SEARCH_FILE_BYTES = 200 * 1024
 MAX_SEARCH_MATCHES = 20

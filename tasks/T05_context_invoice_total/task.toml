@@ -1,0 +1,18 @@
+id = "T05"
+slug = "context_invoice_total"
+title = "Total the amount due across nine verbose invoices"
+stresses = "context"
+expected_effect = "Nine ~3 KB invoices (~800 tokens each) exceed the 6000-token context budget. Full history passes if the arithmetic is right; sliding_window drops early invoices and fails unless the agent keeps a running total in its own replies; compaction passes when the summary keeps the amounts verbatim."
+toolset = ["list_dir", "read_file", "finish"]
+inline = []
+prompt = """
+The invoices/ directory holds nine invoices. Compute the sum of their "Amount due" values in
+EUR. Call finish with only the total, with two decimals (for example 1234.56), as the answer.
+Do not modify any files.
+"""
+
+[approver_rules]
+approve = [
+  { tool = "list_dir" },
+  { tool = "read_file", path = "invoices/**" },
+]

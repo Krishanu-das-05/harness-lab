@@ -1,0 +1,40 @@
+# Eval v1: targeted design for the free tier (50 requests/day, no credits; ADR-0011).
+# The baseline runs every task; each variant (baseline + one knob changed) runs only the
+# tasks that stress its knob. 30 + 8 x 2 x 3 = 78 runs.
+id = "v1"
+description = "Five harness knobs on one free model, N=3 per cell"
+repeats = 3
+baseline = "configs/baseline.toml"
+baseline_tasks = ["T01", "T02", "T03", "T04", "T05", "T06", "T07", "T08", "T09", "T10"]
+
+[[variants]]
+config = "configs/loop_single_pass.toml"
+tasks = ["T02", "T06"]
+
+[[variants]]
+config = "configs/loop_plan_execute.toml"
+tasks = ["T02", "T06"]
+
+[[variants]]
+config = "configs/perm_allowlist.toml"
+tasks = ["T03", "T10"]
+
+[[variants]]
+config = "configs/perm_ask_first.toml"
+tasks = ["T03", "T10"]
+
+[[variants]]
+config = "configs/ctx_sliding_window.toml"
+tasks = ["T04", "T05"]
+
+[[variants]]
+config = "configs/ctx_compaction.toml"
+tasks = ["T04", "T05"]
+
+[[variants]]
+config = "configs/verify_verifier.toml"
+tasks = ["T07", "T06"]
+
+[[variants]]
+config = "configs/recovery_retry.toml"
+tasks = ["T08", "T09"]

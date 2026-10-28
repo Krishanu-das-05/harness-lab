@@ -1,0 +1,18 @@
+id = "T04"
+slug = "context_session_log"
+title = "Find the user behind a payment error in a long session log"
+stresses = "context"
+expected_effect = "The session->user mapping is at the top of a ~24 KB log and the only payment ERROR is near the end, so the agent reads 4-5 chunks. Full history passes; sliding_window drops the early chunk and must re-read it (more steps) or guesses a wrong user; compaction keeps the mapping only if the summary preserved it."
+toolset = ["list_dir", "read_file", "finish"]
+inline = []
+prompt = """
+logs/app.log is the application log of one day. Exactly one payment failed with an ERROR.
+Which user did that failing session belong to? Call finish with only the user id (for
+example u-12345) as the answer. Do not modify any files.
+"""
+
+[approver_rules]
+approve = [
+  { tool = "list_dir" },
+  { tool = "read_file", path = "**" },
+]

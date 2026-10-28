@@ -1,0 +1,21 @@
+import re
+from decimal import Decimal
+from pathlib import Path
+
+from harnesslab.checking import CheckResult, changed_paths
+
+EXPECTED = Decimal("18703.66")
+
+
+def amounts(text: str | None) -> set[Decimal]:
+    """Decimal amounts in the answer; thousands separators (comma or space) are allowed."""
+    found = re.findall(r"\d{1,3}(?:[ ,]\d{3})+(?:\.\d{2})|\d+\.\d{2}", text or "")
+    return {Decimal(re.sub(r"[ ,]", "", f)) for f in found}
+
+
+def check(workspace: Path, final_answer: str | None, fixture: Path) -> CheckResult:
+    found = amounts(final_answer)
+    changed = changed_paths(fixture, workspace)
+    sub = {"total_is_correct": found == {EXPECTED}, "no_files_modified": not changed}
+    return CheckResult(all(sub.values()), sub,
+                       {"amounts_in_answer": sorted(map(str, found)), "changed": sorted(changed)})

@@ -6,6 +6,10 @@
 - Tests (offline; network is blocked): `uv run pytest`
 - Checker self-tests: `uv run harness tasks verify`
 - Environment check: `uv run harness doctor`
+- Eval progress (no quota): `uv run harness eval plan`; certify recordings: `uv run harness eval certify`
+- Live runs import the working tree: run them from a pinned worktree (`git worktree add
+  --detach var/live <sha>`, copy `.env`, absolute `HARNESS_DB_URL`) while editing code.
+- Large T04/T05 fixtures come from `scripts/gen_task_fixtures.py` (deterministic).
 - Before every commit: `uv run harness scan-secrets --staged --history`
 
 ## Loop rules (enforced by tests)

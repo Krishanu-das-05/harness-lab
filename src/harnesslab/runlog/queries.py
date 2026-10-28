@@ -180,6 +180,20 @@ def active_cell_run(
         )).first()
 
 
+def cell_runs(engine: Engine, eval_id: str, config_id: str, task_id: str) -> list[RunRow]:
+    with Session(engine) as s:
+        return list(s.scalars(select(RunRow).where(
+            RunRow.eval_id == eval_id, RunRow.config_id == config_id,
+            RunRow.task_id == task_id).order_by(RunRow.repeat_idx)).all())
+
+
+def set_certified(engine: Engine, run_id: str, version: str | None) -> None:
+    with Session(engine) as s:
+        s.execute(update(RunRow).where(RunRow.run_id == run_id)
+                  .values(certified_version=version))
+        s.commit()
+
+
 def supersede(engine: Engine, run_id: str) -> None:
     with Session(engine) as s:
         s.execute(update(RunRow).where(RunRow.run_id == run_id).values(superseded=True))

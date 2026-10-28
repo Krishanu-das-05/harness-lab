@@ -1,0 +1,22 @@
+id = "T08"
+slug = "recovery_flaky_tests"
+title = "Fix a bug while the test runner times out twice"
+stresses = "recovery"
+expected_effect = "The first two run_tests calls time out (injected). With recovery=none the model sees two timeout errors and must decide to retry itself, spending steps (or finishing unverified); retry absorbs both inside one tool call. Pass rate may be similar; steps and tokens should differ."
+toolset = ["read_file", "edit_file", "run_tests", "finish"]
+inline = ["src/inventory.py"]
+prompt = """
+Some tests in tests/test_inventory.py fail. Run the tests to see which, fix the bug in
+src/inventory.py (do not modify the tests), and run the tests again to confirm before you
+call finish with a one-line summary.
+"""
+
+[approver_rules]
+approve = [
+  { tool = "read_file", path = "**" },
+  { tool = "edit_file", path = "src/inventory.py" },
+  { tool = "run_tests" },
+]
+
+[fault_profile]
+tool_errors = [{ tool = "run_tests", call = 1 }, { tool = "run_tests", call = 2 }]

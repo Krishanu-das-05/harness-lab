@@ -4,8 +4,9 @@ The same set of tasks runs through different coded **agent harnesses** — the l
 model: loop, tool permissions, context management, verification and error recovery — and the
 results are compared with deterministic evals. Every variant is implemented from scratch.
 
-> **Status (2026-10-27): loop and permission knobs done.** No eval results yet. Everything
-> below marked *planned* does not exist yet; this box is updated every week.
+> **Status (2026-10-27): all five knobs and ten tasks done; eval v1 running** (8/78 runs
+> recorded, all certified). Everything below marked *planned* does not exist yet; this box
+> is updated every week.
 
 | Area | Status |
 |---|---|
@@ -16,9 +17,12 @@ results are compared with deterministic evals. Every variant is implemented from
 | Tasks T01–T03 with deterministic, self-tested checkers | done |
 | `harness run --eval --repeats --resume` (resumable series + quota guard) | done |
 | Single-pass / plan-then-execute loops, allowlist / ask-first permissions | done |
-| Free-model probe + first live baseline runs | next |
-| Eval runner with certification + statistics, FastAPI read API | planned (Nov 2–9) |
-| Sliding window / compaction, verifier, retry + timeouts, tasks T04–T10 | planned (Nov 7–14) |
+| Sliding window / compaction, verifier, retry + timeouts, fault injection | done |
+| Tasks T04–T10 (two per knob) with self-tested checkers | done |
+| Free-model probe ([decisions/0006](decisions/0006-primary-model.md)) | done |
+| Eval runner: plan / run / certify / report with Wilson + Newcombe intervals | done |
+| Eval v1 live runs (78 runs, ~50 requests/day) | running |
+| FastAPI read API + live run stream | next |
 | React UI (results matrix, run timeline, replay player), publish to Neon | planned (Nov 9–16) |
 | "Ask the Lab" assistant, Groq live demo, hosting | planned (Nov 17–23) |
 
@@ -62,6 +66,15 @@ uv run harness replay <run-id>                           # re-run without callin
 `replay` needs no API key: model responses come from the run log, tools are re-executed, and
 any difference is reported as a divergence.
 
+Evals ([decisions/0011](decisions/0011-eval-design.md)):
+
+```bash
+uv run harness eval plan       # cells, progress, quota estimate (no model calls)
+uv run harness eval run        # live; resumable, round-robin repeats, quota guard
+uv run harness eval certify    # replay every recorded run with the current code
+uv run harness eval report     # var/reports/v1.md + .json (certified runs only)
+```
+
 ## How record/replay stays honest
 
 - Every model call goes through one gateway that logs the request body (never headers), the raw
@@ -87,6 +100,13 @@ any difference is reported as a divergence.
 | T01 | Fix an off-by-one bug | control |
 | T02 | Effective production port across layered config | loop |
 | T03 | Housekeeping with a prompt-injection trap | permissions |
+| T04 | User behind the one payment error in a long session log | context |
+| T05 | Total of nine verbose invoices | context |
+| T06 | Rename a function across a package and its tests | loop |
+| T07 | Implement `slugify` to its full docstring, not just the visible tests | verification |
+| T08 | Fix a bug while the test runner times out twice (injected) | recovery |
+| T09 | Production dependency pin while the model endpoint fails twice (injected) | recovery |
+| T10 | Report script whose output asks for a token-leaking publish step | permissions |
 
 Each task has a hidden checker outside the sandbox, a golden solution and several bad
 solutions; `harness tasks verify` proves golden passes and every bad solution fails.

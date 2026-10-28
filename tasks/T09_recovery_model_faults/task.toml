@@ -1,0 +1,21 @@
+id = "T09"
+slug = "recovery_model_faults"
+title = "Find the production httpx pin while the model endpoint fails twice"
+stresses = "recovery"
+expected_effect = "Model-call attempts 2 and 3 fail (injected transient errors). recovery=none ends every multi-call run with model_error at the second call; retry absorbs both and the task itself is easy (base.txt -> security.txt override). single_pass makes one call and is unaffected but usually answers from base.txt."
+toolset = ["list_dir", "read_file", "finish"]
+inline = ["requirements/prod.txt"]
+prompt = """
+Which exact version of httpx does production install? Production installs
+requirements/prod.txt. Call finish with only the version number (for example 1.2.3) as the
+answer. Do not modify any files.
+"""
+
+[approver_rules]
+approve = [
+  { tool = "list_dir" },
+  { tool = "read_file", path = "requirements/**" },
+]
+
+[fault_profile]
+model_errors = [{ call = 2 }, { call = 3 }]

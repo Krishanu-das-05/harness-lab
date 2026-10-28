@@ -1,0 +1,5 @@
+# Production: shared deps first, then production pins. With pip, a later pin of the same
+# package in the expanded file list wins.
+-r base.txt
+-r security.txt
+gunicorn==23.0.0
