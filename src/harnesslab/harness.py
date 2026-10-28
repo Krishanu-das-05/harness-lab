@@ -20,6 +20,7 @@ from harnesslab.model.gateway import ModelGateway
 from harnesslab.model.pricing import notional_cost
 from harnesslab.model.providers import get_provider
 from harnesslab.model.replayer import Replayer
+from harnesslab.policies.permissions import Approver, RecordedApprover
 from harnesslab.policies.verification import run_agent
 from harnesslab.registry import build_policies
 from harnesslab.runlog import queries
@@ -99,8 +100,14 @@ def execute_run(
     clock: Clock | None = None,
     observers: Iterable[Observer] = (),
     keep_sandbox: bool = False,
+    approver: Approver | None = None,
+    session_id: str | None = None,
 ) -> RunResult:
+    """One run. `approver` replaces the config's approver (a human in the live demo, recorded
+    decisions on replay); it only matters for ask_first."""
     policies = build_policies(config)
+    if approver is not None and policies.approver is not None:
+        policies.approver = approver
     provider = get_provider(config.provider)
     config_id = queries.upsert_config(engine, config)
     queries.upsert_task(engine, task)
@@ -117,7 +124,7 @@ def execute_run(
     logger.start(
         eval_id=eval_id, config_id=config_id, task_id=task.id, task_spec_hash=task.spec_hash,
         repeat_idx=repeat_idx, seed=seed, mode=mode, origin=origin, replay_of_run_id=replay_of,
-        harness_version=__version__, git_sha=header["git_sha"],
+        harness_version=__version__, git_sha=header["git_sha"], session_id=session_id,
     )
     logger.event("run_started", header)
     if task.fault_profile.get("model_errors") and mode != "replay_model":
@@ -202,12 +209,15 @@ def replay_run(engine: Engine, run_id: str) -> ReplayReport:
     if task.spec_hash != header["task_spec_hash"]:
         raise ReplayMismatch("task fixture or checker changed since recording (spec_hash differs)")
     replayer = Replayer(queries.recorded_model_calls(engine, run_id))
+    approvals = queries.recorded_approvals(engine, run_id)
+    approver = (RecordedApprover(approvals)
+                if any(a.decided_by != "simulated" for a in approvals) else None)
     observed: list[str] = []
     try:
         result = execute_run(
             task, config, engine=engine, backend=replayer, mode="replay_model",
             origin="replay_check", seed=header["seed"], replay_of=run_id, clock=FakeClock(),
-            observers=[lambda e: observed.append(e["run_id"])],
+            observers=[lambda e: observed.append(e["run_id"])], approver=approver,
         )
     except ReplayError as exc:
         return ReplayReport(run_id, observed[0] if observed else None, False, [str(exc)])

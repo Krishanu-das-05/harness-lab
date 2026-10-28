@@ -38,6 +38,18 @@ class Approver(Protocol):
     def approve(self, call: ToolCall, spec: ToolSpec, ctx: RunContext) -> Approval: ...
 
 
+class RecordedApprover:
+    """Replays the approval decisions of a recorded run, in order (e.g. a human's)."""
+
+    def __init__(self, approvals: Iterable[Approval]) -> None:
+        self.approvals = list(approvals)
+
+    def approve(self, call: ToolCall, spec: ToolSpec, ctx: RunContext) -> Approval:
+        if not self.approvals:
+            return Approval(False, "no recorded approval left", "replay")
+        return self.approvals.pop(0)
+
+
 class AllowAll:
     name = "allow_all"
 

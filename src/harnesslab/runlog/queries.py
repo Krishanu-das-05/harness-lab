@@ -8,6 +8,7 @@ from sqlalchemy import Engine, select, update
 from sqlalchemy.orm import Session
 
 from harnesslab.model.replayer import RecordedCall
+from harnesslab.policies.permissions import Approval
 from harnesslab.runlog.schema import (
     ArtifactRow,
     ConfigRow,
@@ -90,6 +91,16 @@ def recorded_model_calls(engine: Engine, run_id: str) -> list[RecordedCall]:
         ]
 
 
+def recorded_approvals(engine: Engine, run_id: str) -> list[Approval]:
+    """Approver decisions of a run, in order (ask_approved / ask_denied tool calls)."""
+    with Session(engine) as s:
+        rows = s.scalars(select(ToolCallRow).where(
+            ToolCallRow.run_id == run_id, ToolCallRow.decision.in_(("ask_approved", "ask_denied"))
+        ).order_by(ToolCallRow.seq)).all()
+        return [Approval(r.decision == "ask_approved", r.decision_reason or "", r.decided_by)
+                for r in rows]
+
+
 # `params` is the full dump, which grows when new knobs add (inactive) params; the params that
 # matter are covered by `config_id`, which replay verifies and the signature still compares.
 HEADER_FIELDS_ALLOWED_TO_DIFFER = {"mode", "git_sha", "harness_version", "params"}
@@ -151,12 +162,15 @@ def timeline(engine: Engine, run_id: str) -> list[dict[str, Any]]:
         for m in s.scalars(select(ModelCallRow).where(ModelCallRow.run_id == run_id)):
             items.append({"seq": m.seq, "kind": "model_call", "purpose": m.purpose,
                           "status": m.status, "latency_ms": m.latency_ms,
-                          "prompt_tokens": m.prompt_tokens, "est_prompt_tokens":
-                          m.est_prompt_tokens, "response": m.response_json,
-                          "error": m.error_message})
+                          "prompt_tokens": m.prompt_tokens,
+                          "completion_tokens": m.completion_tokens,
+                          "est_prompt_tokens": m.est_prompt_tokens,
+                          "response": m.response_json, "error": m.error_message})
         for t in s.scalars(select(ToolCallRow).where(ToolCallRow.run_id == run_id)):
             items.append({"seq": t.seq, "kind": "tool_call", "name": t.tool_name,
-                          "args": t.args_json, "decision": t.decision, "status": t.status,
+                          "tool_call_id": t.tool_call_id, "args": t.args_json,
+                          "decision": t.decision, "decision_reason": t.decision_reason,
+                          "decided_by": t.decided_by, "status": t.status,
                           "result": t.result_text, "duration_ms": t.duration_ms})
         for e in s.scalars(select(EventRow).where(EventRow.run_id == run_id)):
             items.append({"seq": e.seq, "kind": e.kind, "payload": e.payload_json})
@@ -206,3 +220,22 @@ def list_runs(engine: Engine, eval_id: str | None = None, limit: int = 50) -> li
         if eval_id:
             q = q.where(RunRow.eval_id == eval_id)
         return list(s.scalars(q).all())
+
+
+def search_runs(engine: Engine, *, limit: int, offset: int = 0, **filters: Any
+                ) -> list[tuple[RunRow, ConfigRow | None]]:
+    """Runs (newest first) with their config; filters are exact matches on run columns."""
+    with Session(engine) as s:
+        q = (select(RunRow, ConfigRow).join(ConfigRow, ConfigRow.config_id == RunRow.config_id,
+                                            isouter=True)
+             .order_by(RunRow.started_at.desc()).limit(limit).offset(offset))
+        for key, value in filters.items():
+            if value is not None:
+                q = q.where(getattr(RunRow, key) == value)
+        return [(r, c) for r, c in s.execute(q).all()]
+
+
+def model_call(engine: Engine, run_id: str, seq: int) -> ModelCallRow | None:
+    with Session(engine) as s:
+        return s.scalars(select(ModelCallRow).where(ModelCallRow.run_id == run_id,
+                                                    ModelCallRow.seq == seq)).first()

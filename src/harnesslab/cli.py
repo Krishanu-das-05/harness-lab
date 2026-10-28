@@ -413,6 +413,23 @@ def cmd_eval(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_serve(args: argparse.Namespace) -> int:
+    import uvicorn
+
+    from harnesslab.api.app import create_app
+
+    uvicorn.run(create_app(), host=args.host, port=args.port, access_log=False)
+    return 0
+
+
+def cmd_export(args: argparse.Namespace) -> int:
+    from harnesslab.api.export import export_static
+
+    n = export_static(_engine(), args.plan, args.out)
+    print(f"exported {n} file(s) to {args.out}")
+    return 0
+
+
 def cmd_scan_secrets(args: argparse.Namespace) -> int:
     from harnesslab import secretscan
 
@@ -472,6 +489,14 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--all-runs", action="store_true", help="report uncertified runs too")
     ev.add_argument("--out", default="var/reports")
     ev.set_defaults(fn=cmd_eval)
+    sv = sub.add_parser("serve", help="run the HTTP API (HARNESS_API_MODE=local|public)")
+    sv.add_argument("--host", default="127.0.0.1")
+    sv.add_argument("--port", type=int, default=8000)
+    sv.set_defaults(fn=cmd_serve)
+    ex = sub.add_parser("export", help="static JSON snapshot of the read API for the web UI")
+    ex.add_argument("--plan", default="evals/v1.toml")
+    ex.add_argument("--out", default="web/public/data")
+    ex.set_defaults(fn=cmd_export)
     sc = sub.add_parser("scan-secrets", help="scan worktree (+ staged diff, history) for keys")
     sc.add_argument("--staged", action="store_true")
     sc.add_argument("--history", action="store_true")
