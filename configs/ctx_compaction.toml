@@ -1,7 +1,7 @@
 # Baseline with one knob changed: context = compaction (summarize older turns past the token budget).
 name = "ctx_compaction"
 provider = "openrouter"
-model = "nvidia/nemotron-3-ultra-550b-a55b:free"
+model = "google/gemma-4-26b-a4b-it:free"
 prompt_version = "v1"
 
 [knobs]

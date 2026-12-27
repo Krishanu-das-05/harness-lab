@@ -383,17 +383,21 @@ def cmd_eval(args: argparse.Namespace) -> int:
         return 0
     if args.action == "run":
         backend_for, quota_ok = _live_backends(args.reserve)
+        configuration_failed = False
 
         def report(cell: Any, i: int, result: Any, note: str) -> None:
+            nonlocal configuration_failed
             if result is None:
                 print(f"{cell.key} #{i}: {note}")
             else:
+                configuration_failed |= result.error_kind == "provider_configuration"
                 print(f"{cell.key} #{i}: run {result.run_id[:10]} passed={result.passed} "
-                      f"stop={result.stop_reason} calls={result.metrics.get('model_calls')}")
+                      f"stop={result.stop_reason} error={result.error_kind or '-'} "
+                      f"calls={result.metrics.get('model_calls')}")
 
         new = evals.run_eval(engine, plan, backend_for, before_run=quota_ok, on_result=report)
         print(f"{new} new run(s)")
-        return 0
+        return 4 if configuration_failed else 0
     if args.action == "certify":
         results = evals.certify(engine, plan)
         for r in results:

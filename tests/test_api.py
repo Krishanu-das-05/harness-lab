@@ -47,6 +47,7 @@ def test_read_endpoints(engine, recorded):
     runs = api.get("/api/runs", params={"eval_id": "api"}).json()
     assert {r["run_id"] for r in runs} == set(recorded)
     assert runs[0]["config_name"] == "scripted-baseline" and runs[0]["knobs"]["loop"] == "react"
+    assert runs[0]["started_at"].endswith("+00:00"), "SQLite timestamps must remain explicit UTC"
     detail = api.get(f"/api/runs/{recorded[0][:10]}").json()
     assert detail["checker"]["passed"] and detail["header"]["task_id"] == "T02"
     timeline = api.get(f"/api/runs/{recorded[0]}/timeline").json()
