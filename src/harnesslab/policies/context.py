@@ -17,7 +17,6 @@ if TYPE_CHECKING:
 
 Message = dict[str, Any]
 HEAD = 2  # system prompt + task message
-MAX_TRANSCRIPT_RESULT_CHARS = 1500
 
 
 class ContextStrategy(Protocol):
@@ -85,7 +84,7 @@ def transcript(parts: list[list[Message]]) -> str:
     for msg in (m for u in parts for m in u):
         role = msg["role"]
         if role == "tool":
-            text = str(msg.get("content", ""))[:MAX_TRANSCRIPT_RESULT_CHARS]
+            text = str(msg.get("content", ""))
             lines.append(f"[tool result {msg.get('tool_call_id')}]\n{text}")
             continue
         if msg.get("content"):
@@ -124,6 +123,8 @@ class Compaction:
              {"role": "user", "content": transcript(old)}],
             purpose="compact", max_tokens=params.compact_max_tokens,
         )
+        for call in resp.tool_calls:
+            ctx.skip(call, "compaction turn (no tools)")
         summary = (resp.content or "").strip() or "(no summary)"
         summary_msg = {"role": "user", "content": ctx.prompt("compact_summary", summary=summary)}
         compacted = messages[:HEAD] + [summary_msg] + flat(recent)
@@ -134,4 +135,4 @@ class Compaction:
             "est_tokens_after": estimate_tokens(compacted),
         })
         state.messages[:] = compacted
-        return list(compacted)
+        return SlidingWindow().prepare(compacted, ctx)

@@ -10,6 +10,9 @@
 - Live runs import the working tree: run them from a pinned worktree (`git worktree add
   --detach var/live <sha>`, copy `.env`, absolute `HARNESS_DB_URL`) while editing code.
 - Large T04/T05 fixtures come from `scripts/gen_task_fixtures.py` (deterministic).
+- Final eval: `uv run python scripts/resume_eval.py --run`; `--watch` waits across daily UTC
+  resets. Without either flag it prints progress without inference. The script pins execution
+  and shares the local request ledger; never put credentials in its arguments or exports.
 - Before every commit: `uv run harness scan-secrets --staged --history`
 
 ## Loop rules (enforced by tests)
@@ -18,8 +21,8 @@
   max_cost_budget, model_error, tool_error_fatal. Pass/fail comes only from the task checker.
 - Every tool call the model requests gets one recorded result; after a stop reason the rest
   are recorded as `not executed: <reason>` (`tests/test_loop_invariants.py`).
-- Messages for the next model call are built in `RunContext.prepare_messages` (pass-through
-  until context strategies land on Nov 7).
+- Messages for the next model call are built in `RunContext.prepare_messages`; context
+  strategies preserve the task head and atomic assistant/tool-result groups.
 - Replay is strict only: a mismatching request raises `ReplayDivergence`; replay must never use
   the network.
 

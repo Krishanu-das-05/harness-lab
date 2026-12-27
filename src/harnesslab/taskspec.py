@@ -79,7 +79,7 @@ def _from_dir(d: Path) -> TaskSpec:
         raise ValueError(f"{d.name}: unknown tools {unknown}")
     try:
         validate_rules(data.get("approver_rules", {}), ALL_TOOLS)
-        validate_profile(data.get("fault_profile", {}))
+        validate_profile(data.get("fault_profile", {}), tuple(data["toolset"]))
     except ValueError as exc:
         raise ValueError(f"{d.name}: {exc}") from None
     return TaskSpec(

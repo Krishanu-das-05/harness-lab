@@ -3,9 +3,11 @@
 import pytest
 
 from harnesslab import evals
+from harnesslab.harness import run_series
 from harnesslab.model.scripted import StatelessScript
 from harnesslab.runlog import queries
-from harnesslab.stats import compare, fisher_exact, newcombe_diff, wilson
+from harnesslab.stats import compare, fisher_exact, holm_adjust, newcombe_diff, wilson
+from harnesslab.taskspec import load_task
 from tests.oracles import ORACLES
 
 
@@ -117,3 +119,45 @@ def test_quota_guard_stops_the_eval(engine, plan):
     assert new == 1
     rows = queries.list_runs(engine, "t")
     assert len(rows) == 1
+
+
+def test_full_plan_is_all_nine_configs_on_every_task():
+    p = evals.load_plan("evals/full-v1.toml")
+    cells = evals.plan_cells(p)
+    assert len(cells) == 90 and p.repeats == 3
+    assert len({c.config.config_id for c in cells}) == 9
+    for name in {c.config.name for c in cells}:
+        assert {c.task_id for c in cells if c.config.name == name} == {
+            f"T{i:02d}" for i in range(1, 11)
+        }
+
+
+def test_incomplete_data_never_produces_comparative_conclusions(engine, plan):
+    p, _ = plan
+    for cell in evals.plan_cells(p):
+        run_series(load_task(cell.task_id),
+                   cell.config, engine=engine, backend=backend_for(cell.config),
+                   eval_id=p.id, repeats=1, mode="scripted")
+    evals.certify(engine, p)
+    report = evals.build_report(engine, p)
+    assert report["certified_runs"] == 3 and not report["complete"]
+    assert report["comparisons"] == []
+    assert "incomplete" in report["conclusion"].lower()
+
+
+def test_stale_certification_is_not_publishable(engine, plan):
+    p, _ = plan
+    evals.run_eval(engine, p, backend_for, mode="scripted")
+    evals.certify(engine, p)
+    for row in queries.list_runs(engine, p.id):
+        queries.set_certified(engine, row.run_id, "0.1.0+old-execution-code")
+    report = evals.build_report(engine, p)
+    assert report["progress"]["runs_done"] == 6
+    assert report["certified_runs"] == 0
+    assert all(cell["n"] == 0 for cell in report["cells"])
+    assert not report["complete"]
+
+
+def test_holm_adjustment_preserves_order_and_is_monotone_by_rank():
+    assert holm_adjust([0.01, 0.04, 0.03]) == pytest.approx([0.03, 0.06, 0.06])
+    assert holm_adjust([]) == []

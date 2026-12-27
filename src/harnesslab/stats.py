@@ -67,3 +67,13 @@ def compare(k_variant: int, n_variant: int, k_base: int, n_base: int) -> Compari
     verdict: Verdict = "better" if lo > 0 else "worse" if hi < 0 else "inconclusive"
     return Comparison(diff, (lo, hi), fisher_exact(k_variant, n_variant, k_base, n_base),
                       verdict)
+
+
+def holm_adjust(p_values: list[float]) -> list[float]:
+    """Holm family-wise adjustment, preserving the input order."""
+    adjusted = [1.0] * len(p_values)
+    previous = 0.0
+    for rank, index in enumerate(sorted(range(len(p_values)), key=p_values.__getitem__)):
+        previous = max(previous, min(1.0, (len(p_values) - rank) * p_values[index]))
+        adjusted[index] = previous
+    return adjusted

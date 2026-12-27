@@ -43,7 +43,7 @@ def parse_chat_response(raw: dict[str, Any]) -> ModelResponse:
         message = err.get("message", "provider error") if isinstance(err, dict) else str(err)
         code = err.get("code") if isinstance(err, dict) else None
         raise ModelCallError(
-            "http_error",
+            "provider_configuration" if code in (401, 403, 404) else "http_error",
             str(message)[:300],
             http_status=code if isinstance(code, int) else None,
             body=raw,

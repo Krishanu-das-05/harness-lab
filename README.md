@@ -4,9 +4,10 @@ The same set of tasks runs through different coded **agent harnesses** — the l
 model: loop, tool permissions, context management, verification and error recovery — and the
 results are compared with deterministic evals. Every variant is implemented from scratch.
 
-> **Status (2026-10-27): all five knobs and ten tasks done; eval v1 running** (8/78 runs
-> recorded, all certified). Everything below marked *planned* does not exist yet; this box
-> is updated every week.
+> **Status (2026-12-27): execution audit in progress; final evaluation not complete.**
+> All five knobs, ten tasks and the API exist. The final `full-v1` plan has 270 runs
+> (all nine configurations on all ten tasks, three repeats). The old eight-run pilot
+> is not final-code evidence. No comparative conclusions are available yet.
 
 | Area | Status |
 |---|---|
@@ -21,10 +22,10 @@ results are compared with deterministic evals. Every variant is implemented from
 | Tasks T04–T10 (two per knob) with self-tested checkers | done |
 | Free-model probe ([decisions/0006](decisions/0006-primary-model.md)) | done |
 | Eval runner: plan / run / certify / report with Wilson + Newcombe intervals | done |
-| Eval v1 live runs (78 runs, ~50 requests/day) | running |
-| FastAPI read API + live run stream | next |
-| React UI (results matrix, run timeline, replay player), publish to Neon | planned (Nov 9–16) |
-| "Ask the Lab" assistant, Groq live demo, hosting | planned (Nov 17–23) |
+| Full-matrix live runs (270 runs, <=50 requests/day) | pending final execution freeze |
+| FastAPI read API + live run stream | implemented |
+| React UI (results matrix, run timeline, replay player), static hosting | in progress |
+| "Ask the Lab" assistant and Groq live demo | backend implemented; not hosted |
 
 ## The five knobs
 

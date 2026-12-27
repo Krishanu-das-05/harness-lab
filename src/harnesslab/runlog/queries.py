@@ -116,7 +116,8 @@ def event_signature(engine: Engine, run_id: str) -> list[tuple[Any, ...]]:
             items.append((m.seq, ("model_call", m.purpose, m.status, m.request_hash, response)))
         for t in s.scalars(select(ToolCallRow).where(ToolCallRow.run_id == run_id)):
             items.append((t.seq, ("tool_call", t.tool_call_id, t.tool_name, t.decision,
-                                  t.status, t.result_hash)))
+                                  t.status, t.result_hash, canonical_json(t.args_json),
+                                  t.decided_by, t.decision_reason)))
         for e in s.scalars(select(EventRow).where(EventRow.run_id == run_id)):
             p = e.payload_json
             if e.kind == "run_started":
@@ -124,7 +125,10 @@ def event_signature(engine: Engine, run_id: str) -> list[tuple[Any, ...]]:
             elif e.kind == "checker":
                 p = {"passed": p["passed"], "subchecks": p["subchecks"]}
             items.append((e.seq, (e.kind, canonical_json(p))))
-        return [sig for _, sig in sorted(items, key=lambda i: i[0])]
+        signature = [sig for _, sig in sorted(items, key=lambda i: i[0])]
+        artifacts = s.scalars(select(ArtifactRow).where(
+            ArtifactRow.run_id == run_id).order_by(ArtifactRow.kind)).all()
+        return signature + [("artifact", a.kind, sha256_hex(a.content)) for a in artifacts]
 
 
 def run_header(engine: Engine, run_id: str) -> dict[str, Any] | None:

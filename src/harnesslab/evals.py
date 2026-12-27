@@ -23,10 +23,13 @@ from harnesslab import __version__
 from harnesslab.config import HarnessConfig, load_config
 from harnesslab.errors import ReplayMismatch
 from harnesslab.harness import INFRA_ERROR_KINDS, RunResult, git_sha, replay_run, run_series
+from harnesslab.measurement import certification_stamp, execution_digest
 from harnesslab.model import ModelBackend
+from harnesslab.model.pricing import reference_prices
+from harnesslab.outcomes import failure_type
 from harnesslab.runlog import queries
 from harnesslab.runlog.schema import RunRow
-from harnesslab.stats import compare, wilson
+from harnesslab.stats import compare, holm_adjust, wilson
 from harnesslab.taskspec import load_task
 
 FREE_REQUESTS_PER_DAY = 50
@@ -84,20 +87,25 @@ def plan_cells(plan: EvalPlan) -> list[Cell]:
     keys = [c.key for c in cells]
     if len(keys) != len(set(keys)):
         raise ValueError("duplicate cells in plan")
-    return cells
+    return sorted(cells, key=lambda cell: cell.task_id)
 
 
 def _counted(run: RunRow, certified_only: bool) -> bool:
     """Runs that count toward results: completed, not superseded, not an infra failure."""
     return (run.status == "completed" and not run.superseded
             and run.error_kind not in INFRA_ERROR_KINDS
-            and (run.certified_version is not None or not certified_only))
+            and (run.certified_version == certification_stamp() or not certified_only))
 
 
 def cell_runs(engine: Engine, eval_id: str, cell: Cell, certified_only: bool = False
               ) -> list[RunRow]:
     rows = queries.cell_runs(engine, eval_id, cell.config.config_id, cell.task_id)
-    return [r for r in rows if _counted(r, certified_only)]
+    spec_hash = load_task(cell.task_id).spec_hash
+    return [
+        r for r in rows if _counted(r, certified_only) and r.task_spec_hash == spec_hash
+        and (queries.run_header(engine, r.run_id) or {}).get("execution_digest") ==
+        execution_digest()
+    ]
 
 
 @dataclass
@@ -174,7 +182,7 @@ class CertifyResult:
 
 def certify(engine: Engine, plan: EvalPlan) -> list[CertifyResult]:
     """Replay every counted run with the current code; stamp the identical ones."""
-    stamp = f"{__version__}+{git_sha() or 'nogit'}"[:32]
+    stamp = certification_stamp()
     out = []
     for cell in plan_cells(plan):
         for run in cell_runs(engine, plan.id, cell):
@@ -205,8 +213,12 @@ def cell_summary(cell: Cell, runs: list[RunRow]) -> dict[str, Any]:
         "mean_tokens": _mean([r.prompt_tokens + r.completion_tokens for r in runs]),
         "mean_notional_cost_usd": round(statistics.mean(
             [r.notional_cost_usd for r in runs]), 6) if runs else 0.0,
+        "mean_actual_cost_usd": _mean([r.actual_cost_usd for r in runs]),
+        "token_range": [min((r.prompt_tokens + r.completion_tokens for r in runs), default=0),
+                        max((r.prompt_tokens + r.completion_tokens for r in runs), default=0)],
         "mean_model_s": _mean([r.model_ms / 1000 for r in runs]),
         "stop_reasons": dict(Counter(r.stop_reason or "?" for r in runs)),
+        "failure_types": dict(Counter(failure_type(r) for r in runs)),
         "retries": sum(r.retries for r in runs),
         "permission_denials": sum(r.permission_denials for r in runs),
         "approvals_requested": sum(r.approvals_requested for r in runs),
@@ -219,9 +231,14 @@ def build_report(engine: Engine, plan: EvalPlan, certified_only: bool = True) ->
     summaries = {c.key: cell_summary(c, cell_runs(engine, plan.id, c, certified_only))
                  for c in cells}
     base = next(c for c in cells if c.role == "baseline").config
+    certified_runs = sum(len(cell_runs(engine, plan.id, c, True)) for c in cells)
+    total = len(cells) * plan.repeats
+    complete = certified_only and certified_runs == total and all(
+        summary["n"] == plan.repeats for summary in summaries.values()
+    )
     comparisons = []
     for c in cells:
-        if c.role != "variant":
+        if c.role != "variant" or not complete:
             continue
         v, b = summaries[c.key], summaries.get(f"{base.name}/{c.task_id}")
         if b is None or not v["n"] or not b["n"]:
@@ -235,14 +252,43 @@ def build_report(engine: Engine, plan: EvalPlan, certified_only: bool = True) ->
             "p_value": round(cmp.p_value, 4), "verdict": cmp.verdict,
             "delta_mean_tokens": round(v["mean_tokens"] - b["mean_tokens"], 1),
             "delta_mean_steps": round(v["mean_steps"] - b["mean_steps"], 2),
+            "delta_mean_notional_cost_usd": round(
+                v["mean_notional_cost_usd"] - b["mean_notional_cost_usd"], 6),
         })
+    for comparison, adjusted in zip(
+        comparisons, holm_adjust([c["p_value"] for c in comparisons]), strict=True
+    ):
+        comparison["adjusted_p_value"] = round(adjusted, 4)
+        if adjusted > 0.05:
+            comparison["verdict"] = "inconclusive"
     est = estimate(engine, plan)
+    all_runs = [r for c in cells for r in cell_runs(engine, plan.id, c, certified_only)]
+    prices = reference_prices()
     return {
         "eval_id": plan.id, "description": plan.description, "repeats": plan.repeats,
         "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "harness_version": __version__, "git_sha": git_sha(),
         "provider": base.provider, "model": base.model, "certified_only": certified_only,
         "progress": asdict(est), "cells": list(summaries.values()), "comparisons": comparisons,
+        "complete": complete, "certified_runs": certified_runs,
+        "execution_digest": execution_digest(), "certification_stamp": certification_stamp(),
+        "failure_types": dict(Counter(failure_type(r) for r in all_runs)),
+        "notional_pricing": {"input_per_mtok_usd": prices[0], "output_per_mtok_usd": prices[1],
+                             "label": "assumed reference prices, not a provider quote"},
+        "conclusion": (
+            "Full evaluation certified. No clear task-success difference at the "
+            "prespecified Holm-adjusted Fisher threshold."
+            if complete and not any(c["verdict"] != "inconclusive" for c in comparisons)
+            else "Full evaluation certified; inspect the task-level comparisons."
+            if complete else "Evaluation incomplete. No comparative conclusions are available."
+        ),
+        "statistical_notes": [
+            "Pass rates: Wilson 95% intervals; differences: unadjusted Newcombe 95% intervals.",
+            "Success verdicts additionally require Holm-adjusted two-sided Fisher p <= 0.05.",
+            "At three runs per cell even 3/3 versus 0/3 has unadjusted Fisher p = 0.10.",
+            "Tokens, reference cost and failure counts are descriptive, not significance claims.",
+            "Seeds differ across configurations; these are independent, not paired, comparisons.",
+        ],
     }
 
 
@@ -253,6 +299,8 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"Model `{report['model']}` ({report['provider']}), N={report['repeats']} per cell, "
         f"{'certified runs only' if report['certified_only'] else 'all completed runs'}. "
         f"Progress: {p['runs_done']}/{p['runs_total']} runs.", "",
+        f"Certified on this execution code: {report['certified_runs']}/{p['runs_total']}. "
+        f"**{report['conclusion']}**", "",
         "## Cells", "", "| Config | Task | Pass | 95% CI | Steps | Tokens | Stops |",
         "|---|---|---|---|---|---|---|",
     ]
@@ -272,6 +320,8 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"{x['baseline']['passes']}/{x['baseline']['n']} | {x['diff']:+.2f} | "
             f"{x['ci95'][0]:+.2f} to {x['ci95'][1]:+.2f} | {x['p_value']:.2f} | "
             f"**{x['verdict']}** |")
-    lines += ["", "A verdict other than *inconclusive* needs a 95% interval that excludes 0; "
-              "at N=3 per cell that only happens for 3/3 vs 0/3.", ""]
+    lines += ["", "## Interpretation", ""]
+    lines += [f"- {note}" for note in report["statistical_notes"]]
+    lines += ["", "Reference cost is an assumed token-price normalization; it is not actual "
+              "spend. Incomplete and uncertified runs never support conclusions.", ""]
     return "\n".join(lines)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Any, Protocol
 
-from harnesslab.errors import ModelCallError
+from harnesslab.errors import BudgetExceeded, ModelCallError
 from harnesslab.state import StopReason
 from harnesslab.types import ModelResponse, Purpose, ToolCall
 
@@ -37,6 +37,9 @@ def model_turn(
     state.step += 1
     try:
         resp = ctx.chat(purpose=purpose, tools=tools)
+    except BudgetExceeded as exc:
+        state.stop(StopReason(exc.reason))
+        return None
     except ModelCallError as exc:
         state.stop(StopReason.MODEL_ERROR, exc.kind)
         return None

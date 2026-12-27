@@ -51,7 +51,9 @@ def test_client_sends_body_and_parses():
     (429, {"error": {"message": "Rate limit exceeded: free-models-per-day"}}, "quota_exhausted"),
     (429, {"error": {"message": "Rate limit exceeded, slow down"}}, "rate_limited"),
     (503, {"error": {"message": "upstream unavailable"}}, "http_error"),
-    (200, {"error": {"message": "no endpoints found", "code": 404}}, "http_error"),
+    (200, {"error": {"message": "no endpoints found", "code": 404}}, "provider_configuration"),
+    (401, {"error": {"message": "invalid test credential"}}, "provider_configuration"),
+    (404, {"error": {"message": "model unavailable"}}, "provider_configuration"),
 ])
 def test_client_error_classification(status, body, kind):
     client = client_with(lambda r: httpx.Response(status, json=body))

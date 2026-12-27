@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from harnesslab.outcomes import failure_type
 from harnesslab.runlog.schema import ConfigRow, RunRow
 
 RUN_FIELDS = (
@@ -18,6 +19,7 @@ RUN_FIELDS = (
 
 def run_summary(run: RunRow, config: ConfigRow | None = None) -> dict[str, Any]:
     out: dict[str, Any] = {k: getattr(run, k) for k in RUN_FIELDS}
+    out["failure_type"] = failure_type(run)
     for k in ("started_at", "ended_at"):
         out[k] = out[k].isoformat() if out[k] else None
     if config is not None:

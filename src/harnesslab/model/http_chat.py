@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import time
+from collections.abc import Callable
 from typing import Any
 
 import httpx
@@ -68,6 +69,7 @@ class HttpChatClient:
         clock: Clock | None = None,
         api_key: str | None = None,
         transport: httpx.BaseTransport | None = None,
+        before_send: Callable[[], None] | None = None,
     ) -> None:
         check_model_allowed(provider, model)
         key = api_key or os.environ.get(provider.api_key_env)
@@ -75,6 +77,7 @@ class HttpChatClient:
             raise RuntimeError(f"{provider.api_key_env} is not set (put it in .env)")
         self.provider = provider
         self.model = model
+        self.before_send = before_send
         self.limiter = RateLimiter(provider.rpm, clock or RealClock())
         self._client = httpx.Client(
             base_url=provider.base_url,
@@ -96,6 +99,8 @@ class HttpChatClient:
         if req.model != self.model:
             check_model_allowed(self.provider, req.model)
         self.limiter.wait()
+        if self.before_send is not None:
+            self.before_send()
         try:
             resp = self._client.post("/chat/completions", json=req.body())
         except httpx.TimeoutException as exc:
@@ -119,7 +124,8 @@ class HttpChatClient:
             if body and isinstance(body.get("error"), dict):
                 message = str(body["error"].get("message", ""))[:300]
             raise ModelCallError(
-                "http_error", message or f"HTTP {resp.status_code}",
+                ("provider_configuration" if resp.status_code in (401, 403, 404)
+                 else "http_error"), message or f"HTTP {resp.status_code}",
                 http_status=resp.status_code, body=body,
             )
         if body is None:

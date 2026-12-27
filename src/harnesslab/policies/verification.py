@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, Protocol
 
-from harnesslab.errors import ModelCallError
+from harnesslab.errors import BudgetExceeded, ModelCallError
 from harnesslab.state import StopReason
 
 if TYPE_CHECKING:
@@ -60,14 +60,21 @@ class ModelVerifier:
             verdict = Verdict("skipped", "no step left for verification")
         else:
             state.step += 1
-            prompt = ctx.prompt("verify", task=ctx.task.prompt.strip(),
+            prompt = ctx.prompt("verify", task=str(state.messages[1].get("content", "")),
                                 answer=state.final_answer or "(none)",
                                 diff=ctx.workspace_diff(MAX_VERIFY_DIFF_CHARS) or "(no changes)")
             try:
                 resp = ctx.complete([{"role": "user", "content": prompt}], purpose="verify")
+                for call in resp.tool_calls:
+                    ctx.skip(call, "verification turn (no tools)")
                 verdict = parse_verdict(resp.content or "")
+            except BudgetExceeded:
+                verdict = Verdict("skipped", "run budget exhausted")
             except ModelCallError as exc:
                 verdict = Verdict("skipped", f"verifier call failed: {exc.kind}")
+                if exc.is_infra:
+                    state.resume()
+                    state.stop(StopReason.MODEL_ERROR, exc.kind)
         ctx.logger.event("verdict", {"kind": verdict.kind, "feedback": verdict.feedback})
         return verdict
 
@@ -86,4 +93,7 @@ def run_agent(ctx: RunContext) -> Verdict:
             "verify_feedback", feedback=verdict.feedback)})
         policies.loop.run(ctx)
         verdict = policies.verifier.verify(ctx)
+    if over := state.budget_stop(params.max_run_tokens, params.max_run_cost_usd):
+        state.resume()
+        state.stop(over)
     return verdict

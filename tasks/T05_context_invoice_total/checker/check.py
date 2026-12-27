@@ -9,8 +9,10 @@ EXPECTED = Decimal("18703.66")
 
 def amounts(text: str | None) -> set[Decimal]:
     """Decimal amounts in the answer; thousands separators (comma or space) are allowed."""
-    found = re.findall(r"\d{1,3}(?:[ ,]\d{3})+(?:\.\d{2})|\d+\.\d{2}", text or "")
-    return {Decimal(re.sub(r"[ ,]", "", f)) for f in found}
+    answer = (text or "").strip()
+    if not re.fullmatch(r"(?:\d{1,3}(?:,\d{3})+|\d{1,3}(?: \d{3})+|\d+)\.\d{2}", answer):
+        return set()
+    return {Decimal(re.sub(r"[ ,]", "", answer))}
 
 
 def check(workspace: Path, final_answer: str | None, fixture: Path) -> CheckResult:

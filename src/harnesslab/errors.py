@@ -12,6 +12,8 @@ MODEL_ERROR_KINDS = (
     "rate_limited",
     "quota_exhausted",
     "injected",
+    "local_quota_exhausted",
+    "provider_configuration",
 )
 
 
@@ -36,7 +38,17 @@ class ModelCallError(Exception):
 
     @property
     def is_infra(self) -> bool:
-        return self.kind in ("rate_limited", "quota_exhausted")
+        return self.kind in (
+            "rate_limited", "quota_exhausted", "local_quota_exhausted", "provider_configuration"
+        )
+
+
+class BudgetExceeded(Exception):
+    """An auxiliary call used the remaining budget; do not dispatch another request."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
 
 
 class ToolError(Exception):

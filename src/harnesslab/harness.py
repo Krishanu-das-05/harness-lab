@@ -10,11 +10,12 @@ from typing import Any
 from sqlalchemy import Engine
 
 from harnesslab import __version__
-from harnesslab.checking import CheckResult
+from harnesslab.checking import CheckResult, tree_hashes
 from harnesslab.clock import Clock, FakeClock, RealClock
 from harnesslab.config import HarnessConfig, Knobs, Params
 from harnesslab.errors import ReplayError, ReplayMismatch
 from harnesslab.faults import FaultyBackend
+from harnesslab.measurement import execution_digest
 from harnesslab.model import ModelBackend
 from harnesslab.model.gateway import ModelGateway
 from harnesslab.model.pricing import notional_cost
@@ -30,11 +31,13 @@ from harnesslab.runtime import RunContext
 from harnesslab.state import StopReason
 from harnesslab.taskspec import TaskSpec, load_task
 from harnesslab.tools.sandbox import Sandbox
-from harnesslab.types import sha256_hex
+from harnesslab.types import canonical_json, sha256_hex
 
 MAX_DIFF_CHARS = 20000
 # Provider-side limits: not the harness's fault, so a resumed series runs these repeats again.
-INFRA_ERROR_KINDS = {"rate_limited", "quota_exhausted"}
+INFRA_ERROR_KINDS = {
+    "rate_limited", "quota_exhausted", "local_quota_exhausted", "provider_configuration"
+}
 
 
 @dataclass
@@ -82,6 +85,7 @@ def build_header(task: TaskSpec, config: HarnessConfig, seed: int, mode: str) ->
         "harness_version": __version__,
         "git_sha": git_sha(),
         "mode": mode,
+        "execution_digest": execution_digest(),
     }
 
 
@@ -142,6 +146,7 @@ def execute_run(
         check = task.check(sandbox.work, state.final_answer)
         logger.event("checker", check.as_dict())
         logger.artifact("final_diff", ctx.workspace_diff(MAX_DIFF_CHARS))
+        logger.artifact("final_tree", canonical_json(tree_hashes(sandbox.work)))
         logger.event("run_finished", {"stop_reason": state.stop_reason.value,
                                       "error_kind": state.error_kind, "passed": check.passed})
         logger.finish(
@@ -256,15 +261,19 @@ def run_series(
         existing = queries.active_cell_run(engine, eval_id, config_id, task.id, i)
         if existing is not None:
             done = existing.status == "completed" and existing.error_kind not in INFRA_ERROR_KINDS
+            header = queries.run_header(engine, existing.run_id) or {}
+            done = (done and existing.task_spec_hash == task.spec_hash
+                    and header.get("execution_digest") == execution_digest())
             if done and resume:
                 if on_result:
                     on_result(i, None, "skipped (already recorded)")
                 continue
-            queries.supersede(engine, existing.run_id)
         if before_run is not None and not before_run():
             if on_result:
                 on_result(i, None, "stopped (quota guard)")
             break
+        if existing is not None:
+            queries.supersede(engine, existing.run_id)
         result = execute_run(task, config, engine=engine, backend=backend, mode=mode,
                              eval_id=eval_id, repeat_idx=i)
         results.append(result)

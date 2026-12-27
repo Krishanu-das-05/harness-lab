@@ -6,6 +6,7 @@ from typing import Any
 
 from harnesslab.checking import unified_diff
 from harnesslab.config import HarnessConfig
+from harnesslab.errors import BudgetExceeded
 from harnesslab.faults import ToolFaults
 from harnesslab.model.gateway import ModelGateway
 from harnesslab.model.providers import ProviderConfig
@@ -86,6 +87,10 @@ class RunContext:
     ) -> ModelResponse:
         """One model call (with the recovery policy) on exactly these messages; usage is
         added to the run's token and cost totals."""
+        if over := self.state.budget_stop(
+            self.config.params.max_run_tokens, self.config.params.max_run_cost_usd
+        ):
+            raise BudgetExceeded(over.value)
         req = ModelRequest(
             model=self.config.model, messages=messages, tools=tools,
             temperature=0.0, max_tokens=max_tokens or self.config.params.max_tokens,

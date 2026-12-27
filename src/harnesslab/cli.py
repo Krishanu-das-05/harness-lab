@@ -200,20 +200,11 @@ def cmd_run(args: argparse.Namespace) -> int:
         config = config.with_model(config.provider, args.model)
     task = load_task(args.task)
     engine = _engine()
-    provider = get_provider(config.provider)
-    from harnesslab.registry import build_policies
-
-    timeout = build_policies(config).recovery.timeouts.model_s
-    client = HttpChatClient(provider, config.model, timeout_s=timeout)
+    backend_for, quota_guard = _live_backends(args.reserve)
+    client = backend_for(config)
 
     def quota_ok() -> bool:
-        if provider.name != "openrouter":
-            return True
-        remaining = free_requests_remaining(key_info(client))
-        ok = enough_quota(remaining, config.max_model_calls, args.reserve)
-        if not ok:
-            print(f"quota guard: {remaining} free requests left today; resume after 05:30 IST")
-        return ok
+        return quota_guard(config)
 
     def report(i: int, result: Any, note: str) -> None:
         if result is None:
@@ -342,8 +333,14 @@ def cmd_tasks(args: argparse.Namespace) -> int:
 
 def _live_backends(reserve: int) -> tuple[Any, Any]:
     """Backend factory (one client per provider/model/timeout) and a quota guard."""
+    from harnesslab.model.quota import DailyRequestBudget
     from harnesslab.registry import build_policies
 
+    if not 0 <= reserve < 50:
+        raise ValueError("reserve must be between 0 and 49")
+    budget = DailyRequestBudget(
+        os.environ.get("HARNESS_QUOTA_PATH", "var/request-budget.sqlite3"), limit=50 - reserve
+    )
     clients: dict[tuple[str, str, float], HttpChatClient] = {}
 
     def backend_for(config: Any) -> HttpChatClient:
@@ -351,16 +348,18 @@ def _live_backends(reserve: int) -> tuple[Any, Any]:
         key = (config.provider, config.model, timeout)
         if key not in clients:
             clients[key] = HttpChatClient(get_provider(config.provider), config.model,
-                                          timeout_s=timeout)
+                                          timeout_s=timeout,
+                                          before_send=(budget.acquire if config.provider ==
+                                                       "openrouter" else None))
         return clients[key]
 
     def quota_ok(config: Any) -> bool:
         if config.provider != "openrouter":
             return True
         remaining = free_requests_remaining(key_info(backend_for(config)))
-        ok = enough_quota(remaining, config.max_model_calls, reserve)
+        ok = budget.remaining() > 0 and enough_quota(remaining, 1, reserve)
         if not ok:
-            print(f"quota guard: {remaining} free requests left today; resume after 05:30 IST")
+            print("quota guard: local/provider limit reached; resume after 00:00 UTC")
         return ok
 
     return backend_for, quota_ok
@@ -484,7 +483,7 @@ def build_parser() -> argparse.ArgumentParser:
     t.set_defaults(fn=cmd_tasks)
     ev = sub.add_parser("eval", help="eval plans: plan | run (spends quota) | certify | report")
     ev.add_argument("action", choices=["plan", "run", "certify", "report"])
-    ev.add_argument("--plan", default="evals/v1.toml")
+    ev.add_argument("--plan", default="evals/full-v1.toml")
     ev.add_argument("--reserve", type=int, default=5, help="free requests to keep in reserve")
     ev.add_argument("--all-runs", action="store_true", help="report uncertified runs too")
     ev.add_argument("--out", default="var/reports")
@@ -494,7 +493,7 @@ def build_parser() -> argparse.ArgumentParser:
     sv.add_argument("--port", type=int, default=8000)
     sv.set_defaults(fn=cmd_serve)
     ex = sub.add_parser("export", help="static JSON snapshot of the read API for the web UI")
-    ex.add_argument("--plan", default="evals/v1.toml")
+    ex.add_argument("--plan", default="evals/full-v1.toml")
     ex.add_argument("--out", default="web/public/data")
     ex.set_defaults(fn=cmd_export)
     sc = sub.add_parser("scan-secrets", help="scan worktree (+ staged diff, history) for keys")

@@ -22,14 +22,29 @@ from harnesslab.model import ModelBackend
 from harnesslab.types import ModelRequest, ModelResponse
 
 
-def validate_profile(profile: Mapping[str, Any]) -> None:
+def validate_profile(profile: Mapping[str, Any], tool_names: tuple[str, ...] | None = None) -> None:
+    if not isinstance(profile, Mapping):
+        raise ValueError("fault_profile must be a table")
     for key, entries in profile.items():
         allowed = {"model_errors": {"call"}, "tool_errors": {"tool", "call"}}.get(key)
         if allowed is None:
             raise ValueError(f"fault_profile: unknown key {key!r}")
+        if not isinstance(entries, list):
+            raise ValueError(f"fault_profile.{key} must be a list")
+        seen = set()
         for e in entries:
-            if set(e) != allowed or not isinstance(e["call"], int) or e["call"] < 1:
+            if (not isinstance(e, Mapping) or set(e) != allowed
+                    or type(e["call"]) is not int or e["call"] < 1):
                 raise ValueError(f"fault_profile.{key}: invalid entry {e!r}")
+            if key == "tool_errors" and (
+                not isinstance(e["tool"], str)
+                or (tool_names is not None and e["tool"] not in tool_names)
+            ):
+                raise ValueError(f"fault_profile.{key}: unknown tool")
+            identity = (e.get("tool"), e["call"])
+            if identity in seen:
+                raise ValueError(f"fault_profile.{key}: duplicate entry")
+            seen.add(identity)
 
 
 class FaultyBackend:

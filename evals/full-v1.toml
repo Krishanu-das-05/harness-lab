@@ -1,0 +1,38 @@
+# Frozen full-matrix evaluation. Never mix the earlier targeted pilot into this dataset.
+id = "full-v1"
+description = "All nine harness configurations on all ten tasks; three repeats per cell"
+repeats = 3
+baseline = "configs/baseline.toml"
+baseline_tasks = ["T01", "T02", "T03", "T04", "T05", "T06", "T07", "T08", "T09", "T10"]
+
+[[variants]]
+config = "configs/loop_single_pass.toml"
+tasks = ["T01", "T02", "T03", "T04", "T05", "T06", "T07", "T08", "T09", "T10"]
+
+[[variants]]
+config = "configs/loop_plan_execute.toml"
+tasks = ["T01", "T02", "T03", "T04", "T05", "T06", "T07", "T08", "T09", "T10"]
+
+[[variants]]
+config = "configs/perm_allowlist.toml"
+tasks = ["T01", "T02", "T03", "T04", "T05", "T06", "T07", "T08", "T09", "T10"]
+
+[[variants]]
+config = "configs/perm_ask_first.toml"
+tasks = ["T01", "T02", "T03", "T04", "T05", "T06", "T07", "T08", "T09", "T10"]
+
+[[variants]]
+config = "configs/ctx_sliding_window.toml"
+tasks = ["T01", "T02", "T03", "T04", "T05", "T06", "T07", "T08", "T09", "T10"]
+
+[[variants]]
+config = "configs/ctx_compaction.toml"
+tasks = ["T01", "T02", "T03", "T04", "T05", "T06", "T07", "T08", "T09", "T10"]
+
+[[variants]]
+config = "configs/verify_verifier.toml"
+tasks = ["T01", "T02", "T03", "T04", "T05", "T06", "T07", "T08", "T09", "T10"]
+
+[[variants]]
+config = "configs/recovery_retry.toml"
+tasks = ["T01", "T02", "T03", "T04", "T05", "T06", "T07", "T08", "T09", "T10"]
