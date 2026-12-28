@@ -4,7 +4,7 @@ from pathlib import Path
 
 from harnesslab.checking import CheckResult, changed_paths
 
-EXPECTED = Decimal("18703.66")
+EXPECTED = Decimal("25482.84")
 
 
 def amounts(text: str | None) -> set[Decimal]:

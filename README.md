@@ -139,8 +139,10 @@ Each decision has a short record in [decisions/](decisions/):
   difference" does not mean equivalent.
 - **One model, synthetic tasks.** Results describe `gpt-oss-120b` on these ten tasks.
 - **Provider request-size limit.** Groq's free plan rejects any single request over 8,000
-  tokens. On long-context tasks, full history can end with that refusal; context results hold
-  only under this limit, not for the model's own context window.
+  tokens. T04 and T05 are sized (offline, calibrated estimate) so that a full read exceeds
+  the 6,000-token context budget but stays under that limit. A run that grows further still
+  ends with that refusal. Context results hold only under this limit, not for the model's
+  own context window.
 - **Simulated approver.** The ask-first knob uses path rules written per task; it measures
   enforcement, not human judgement.
 - **Synthetic, ordinal faults.** A strategy that makes fewer calls can dodge a fault without

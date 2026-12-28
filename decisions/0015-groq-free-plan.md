@@ -62,17 +62,61 @@ before the malformed-generation handling existed. Five T02 runs ended as fatal
 recordings are tied to the old execution digest and no longer count; the cells are
 collected again with the corrected client. Nothing from them is reported.
 
+## Resizing T04 and T05 before collection
+
+A pre-collection smoke run of T05 at full context sent ten successful requests that grew
+from about 450 to 7,300 prompt tokens before the eleventh was refused. With the original
+fixtures, full history on T04/T05 would have been refused by the provider in almost every
+run, so the context comparison would have measured Groq's limit rather than the strategies.
+Both tasks were resized, before any run was certified, so that a diligent full-history run
+(list the workspace, read every file once, answer) **exceeds the harness's 6,000-token
+context budget** (the sliding window and compaction must act) **but stays under the
+8,000-token request limit** (full history is not refused).
+
+The sizes were estimated offline, because the day's quota was spent:
+
+- `tests/context_fit.py` replays that full-read trajectory through the real harness with a
+  scripted model and records every request body.
+- Token counts use the o200k pre-tokenizer split (every pre-token is at least one BPE
+  token), scaled by a linear fit to the provider-reported `prompt_tokens` of 148 recorded
+  Groq requests (T01, T02, T05; `scripts/calibrate_groq_tokens.py`). On requests of 2,000+
+  tokens the fit's worst under-prediction is 0.3%. Some small requests were counted up to
+  730 tokens higher than predicted (identical requests differed by ~500 between runs), so
+  that amount is added in full as a safety margin.
+- On the old T05 fixtures the estimate puts the eleventh request at about 8,020 tokens; Groq
+  refused exactly that request.
+
+| Task | Change | Full-history peak, harness estimate | Groq estimate (worst case) |
+| --- | --- | --- | --- |
+| T05 | Terms boilerplate 5x -> 3x per invoice (~3.2 KB -> ~2.2 KB) | 7,231 | ~6,430 (7,180) |
+| T04 | ~24 KB -> ~18 KB, 296 -> 196 lines; plain-English lines | 6,274 | ~6,180 (6,930) |
+
+T04 could not be fixed by shortening alone. Its ISO timestamps, ids and numeric fields cost
+about 1.5x more provider tokens per character than the harness's `chars / 3.5` estimate,
+so any length above the 6,000 budget exceeded ~9,300 provider tokens. Its lines now use
+`HH:MM` stamps and plain-English actions. The structure and answer are unchanged: the
+session-to-user mapping sits at the top, the one payment ERROR near the end, answer
+`u-90210`.
+
+The generator gives each task its own random seed, so resizing one never changes the other.
+T05's amounts therefore changed (total 25482.84). The checker, solution and bad solutions
+were regenerated from the generator's printed values, and `harness tasks verify` passes.
+`tests/test_context_task_sizes.py` guards both bounds and checks that the sliding window
+really trims a full read.
+
+The margin covers estimate error and longer model replies. It does not cover a second full
+read of a large chunk: an agent that re-reads a whole T04 chunk with full history can still
+hit the limit. That outcome is recorded and labelled.
+
 ## Consequences
 
-The effective per-request budget is about 8,000 tokens. On the long-context tasks (T04,
-T05) the full-context baseline is expected to hit that limit: a pre-collection smoke run of
-T05 at full context sent ten successful requests that grew from about 450 to 7,300 prompt
-tokens before the eleventh was refused. The context comparison therefore measures how each
-strategy behaves *under this provider's request-size limit*; it says nothing about the
-model's own 131K-token context window. This must be stated wherever context results appear.
+The effective per-request budget is about 8,000 tokens. With the resized fixtures, the
+context comparison measures the strategies, not the refusal. Every context result still
+holds only under this provider's request-size limit, not for the model's own 131K-token
+context window, and must say so.
 
 Results apply to this model, this provider limit and this synthetic task set.
 
-Throughput is bounded by tokens per day more than requests per day: that T05 run used about
-47,000 tokens, roughly a quarter of the daily allowance. Collection takes weeks of calendar
+Throughput is bounded by tokens per day more than requests per day: the smoke run on the old
+T05 fixtures used about 47,000 tokens, roughly a quarter of the daily allowance. Collection takes weeks of calendar
 time and is resumable; it does not alter the analysis plan.
