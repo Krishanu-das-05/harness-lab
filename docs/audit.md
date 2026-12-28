@@ -59,7 +59,16 @@ React Router / parse5 advisories. No vulnerable development server was started.
   API advisory, GHSA-mf5v-w3w3-f6cg. It is tracked here, not suppressed or described as a
   clean Python dependency scan. The public deliverable is static: it does not run FastAPI
   or process incoming trace-context headers. Do not expose the API publicly without
-  resolving/reviewing that dependency separately.
+  resolving/reviewing that dependency separately. The fix is 1.45.2, published 2026-10-29,
+  outside the unchanged Python release cutoff; no cutoff bypass or vulnerability allowlist
+  was added.
+
+## Availability check before collection
+
+The original NVIDIA catalog entry had an unavailable endpoint. Its one HTTP 404 attempt
+was excluded, leaving zero final observations. ADR-0014 records the common-model replacement
+and healthy free tool probe before any task-success evidence was collected. All nine
+configurations use the same replacement model; the failed attempt and probe are not results.
 
 ## What the experiment can and cannot measure
 

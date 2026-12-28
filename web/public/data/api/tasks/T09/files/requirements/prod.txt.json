@@ -1,0 +1,1 @@
+{"path":"requirements/prod.txt","content":"# Production: shared deps first, then production pins. With pip, a later pin of the same\n# package in the expanded file list wins.\n-r base.txt\n-r security.txt\ngunicorn==23.0.0\n","truncated":false}

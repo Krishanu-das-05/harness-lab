@@ -1,10 +1,13 @@
 """Statistics and the eval engine (plan -> run -> certify -> report) with scripted agents."""
 
+from argparse import Namespace
+
 import pytest
 
-from harnesslab import evals
+from harnesslab import cli, evals
+from harnesslab.errors import ModelCallError
 from harnesslab.harness import run_series
-from harnesslab.model.scripted import StatelessScript
+from harnesslab.model.scripted import ScriptedModel, StatelessScript
 from harnesslab.runlog import queries
 from harnesslab.stats import compare, fisher_exact, holm_adjust, newcombe_diff, wilson
 from harnesslab.taskspec import load_task
@@ -161,3 +164,18 @@ def test_stale_certification_is_not_publishable(engine, plan):
 def test_holm_adjustment_preserves_order_and_is_monotone_by_rank():
     assert holm_adjust([0.01, 0.04, 0.03]) == pytest.approx([0.03, 0.06, 0.06])
     assert holm_adjust([]) == []
+
+
+def test_provider_configuration_failure_stops_the_cli_instead_of_waiting_a_day(
+    engine, plan, monkeypatch, capsys
+):
+    p, _ = plan
+    monkeypatch.setattr(cli, "_engine", lambda: engine)
+    monkeypatch.setattr(evals, "load_plan", lambda _: p)
+    monkeypatch.setattr(cli, "_live_backends", lambda _: (
+        lambda config: ScriptedModel([ModelCallError("provider_configuration", "unavailable")]),
+        lambda config: True,
+    ))
+    assert cli.cmd_eval(Namespace(action="run", plan="unused", reserve=5)) == 4
+    assert "provider_configuration" in capsys.readouterr().out
+    assert evals.estimate(engine, p).runs_done == 0

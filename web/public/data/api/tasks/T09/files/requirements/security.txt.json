@@ -1,0 +1,1 @@
+{"path":"requirements/security.txt","content":"# Security-mandated minimums (overrides base.txt).\nhttpx==0.27.2\nurllib3==2.2.3\n","truncated":false}

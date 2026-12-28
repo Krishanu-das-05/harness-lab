@@ -1,0 +1,1 @@
+{"path":"pytest.ini","content":"[pytest]\npythonpath = .\ntestpaths = tests\n","truncated":false}

@@ -1,0 +1,1 @@
+{"path":"docs/PRECEDENCE.md","content":"# How settings are resolved\n\nEach setting is resolved per environment. The highest-precedence source wins:\n\n1. `deploy/<env>.env` variables, named `<SERVICE>_<SETTING>` (for example `SEARCH_HOST`).\n2. `config/env/<env>.ini`\n3. `config/base.ini`\n\nEnvironment names: `staging`, `prod`.\n","truncated":false}

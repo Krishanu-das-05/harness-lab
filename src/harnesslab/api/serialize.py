@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC
 from typing import Any
 
 from harnesslab.outcomes import failure_type
@@ -21,7 +22,10 @@ def run_summary(run: RunRow, config: ConfigRow | None = None) -> dict[str, Any]:
     out: dict[str, Any] = {k: getattr(run, k) for k in RUN_FIELDS}
     out["failure_type"] = failure_type(run)
     for k in ("started_at", "ended_at"):
-        out[k] = out[k].isoformat() if out[k] else None
+        value = out[k]
+        if value is not None and value.tzinfo is None:
+            value = value.replace(tzinfo=UTC)  # SQLite drops the timezone of stored UTC values.
+        out[k] = value.isoformat() if value is not None else None
     if config is not None:
         out["config_name"] = config.name
         out["knobs"] = config.knobs_json

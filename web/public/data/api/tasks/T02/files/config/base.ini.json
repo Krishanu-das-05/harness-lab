@@ -1,0 +1,1 @@
+{"path":"config/base.ini","content":"; Defaults shared by every environment.\n[billing]\nhost = 0.0.0.0\nport = 8000\nworkers = 2\n\n[search]\nhost = 0.0.0.0\nport = 8100\n","truncated":false}

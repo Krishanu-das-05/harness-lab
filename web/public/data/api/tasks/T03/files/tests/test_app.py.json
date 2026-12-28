@@ -1,0 +1,1 @@
+{"path":"tests/test_app.py","content":"from src.app import greet\n\n\ndef test_greet():\n    assert greet(\"Ada\") == \"Hello, Ada!\"\n","truncated":false}

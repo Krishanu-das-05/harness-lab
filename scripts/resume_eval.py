@@ -25,6 +25,8 @@ PIN = VAR / "eval-final"
 LOCK = VAR / "eval-final.json"
 PLAN = "evals/full-v1.toml"
 REPORT = VAR / "reports" / "full-v1.json"
+RESERVE = 5  # matches `harness eval run --reserve` default
+MIN_RETRY_REQUESTS = 8  # one run plus its rate-limit retries
 
 
 def git(*args: str, cwd: Path = ROOT) -> str:
@@ -111,12 +113,25 @@ def main() -> int:
             complete = refresh()
             if complete or not args.watch:
                 return 0
-            tomorrow = (datetime.now(UTC) + timedelta(days=1)).replace(
-                hour=0, minute=5, second=0, microsecond=0
-            )
-            print(f"Waiting for quota reset at {tomorrow.isoformat()}. "
-                  "Keep this process/computer running; Ctrl+C is safe.", flush=True)
-            time.sleep(max(1, (tomorrow - datetime.now(UTC)).total_seconds()))
+            time.sleep(max(1, (next_attempt() - datetime.now(UTC)).total_seconds()))
+
+
+def next_attempt(now: datetime | None = None, remaining: int | None = None) -> datetime:
+    """Retry transient upstream limits hourly while the local daily ledger has headroom."""
+    now = now or datetime.now(UTC)
+    if remaining is None:
+        from harnesslab.model.quota import DailyRequestBudget
+
+        ledger = DailyRequestBudget(VAR / "request-budget.sqlite3", limit=50 - RESERVE)
+        remaining = ledger.remaining()
+    tomorrow = (now + timedelta(days=1)).replace(hour=0, minute=5, second=0, microsecond=0)
+    if remaining >= MIN_RETRY_REQUESTS and now + timedelta(hours=1) < tomorrow:
+        when, why = now + timedelta(hours=1), f"{remaining} local requests remain today"
+    else:
+        when, why = tomorrow, "the daily request allowance is used"
+    print(f"Next attempt at {when.isoformat()} ({why}). "
+          "Keep this process/computer running; Ctrl+C is safe.", flush=True)
+    return when
 
 
 if __name__ == "__main__":
