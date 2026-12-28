@@ -14,6 +14,10 @@ class ProviderConfig:
     rpm: int
     free_only: bool = False
     extra_body: dict[str, Any] = field(default_factory=dict)
+    # Free-plan request allowance per UTC day; the local ledger caps spending below it.
+    daily_requests: int = 0
+    # Free-plan tokens per minute; the client paces on the provider's token headers.
+    tpm: int = 0
 
 
 PROVIDERS: dict[str, ProviderConfig] = {
@@ -24,12 +28,16 @@ PROVIDERS: dict[str, ProviderConfig] = {
         rpm=15,
         free_only=True,
         extra_body={"usage": {"include": True}},
+        daily_requests=50,
     ),
+    # Free plan for openai/gpt-oss-120b, measured from response headers on 2026-12-28.
     "groq": ProviderConfig(
         name="groq",
         base_url="https://api.groq.com/openai/v1",
         api_key_env="GROQ_API_KEY",
-        rpm=25,
+        rpm=10,
+        daily_requests=100,
+        tpm=8000,
     ),
     # Offline fake backends used by tests and development; never touches the network.
     "scripted": ProviderConfig(name="scripted", base_url="", api_key_env="", rpm=0),

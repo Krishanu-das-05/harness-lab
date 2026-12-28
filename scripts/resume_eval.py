@@ -120,10 +120,12 @@ def next_attempt(now: datetime | None = None, remaining: int | None = None) -> d
     """Retry transient upstream limits hourly while the local daily ledger has headroom."""
     now = now or datetime.now(UTC)
     if remaining is None:
-        from harnesslab.model.quota import DailyRequestBudget
+        from harnesslab.config import load_config
+        from harnesslab.model.providers import get_provider
+        from harnesslab.model.quota import provider_budget
 
-        ledger = DailyRequestBudget(VAR / "request-budget.sqlite3", limit=50 - RESERVE)
-        remaining = ledger.remaining()
+        provider = get_provider(load_config(ROOT / "configs" / "baseline.toml").provider)
+        remaining = provider_budget(VAR / "request-budget.sqlite3", provider, RESERVE).remaining()
     tomorrow = (now + timedelta(days=1)).replace(hour=0, minute=5, second=0, microsecond=0)
     if remaining >= MIN_RETRY_REQUESTS and now + timedelta(hours=1) < tomorrow:
         when, why = now + timedelta(hours=1), f"{remaining} local requests remain today"

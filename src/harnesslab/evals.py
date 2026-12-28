@@ -26,6 +26,7 @@ from harnesslab.harness import INFRA_ERROR_KINDS, RunResult, git_sha, replay_run
 from harnesslab.measurement import certification_stamp, execution_digest
 from harnesslab.model import ModelBackend
 from harnesslab.model.pricing import reference_prices
+from harnesslab.model.providers import PROVIDERS
 from harnesslab.outcomes import failure_type
 from harnesslab.runlog import queries
 from harnesslab.runlog.schema import RunRow
@@ -116,6 +117,7 @@ class PlanEstimate:
     requests_per_run: float
     requests_remaining: int
     days_remaining: float
+    requests_per_day: int = FREE_REQUESTS_PER_DAY
 
 
 def estimate(engine: Engine, plan: EvalPlan) -> PlanEstimate:
@@ -125,8 +127,10 @@ def estimate(engine: Engine, plan: EvalPlan) -> PlanEstimate:
     total = len(cells) * plan.repeats
     remaining = max(0, total - len(done))
     requests = round(remaining * per_run)
+    provider = cells[0].config.provider if cells else "openrouter"
+    daily = PROVIDERS[provider].daily_requests or FREE_REQUESTS_PER_DAY
     return PlanEstimate(len(cells), total, len(done), round(per_run, 1), requests,
-                        round(requests / FREE_REQUESTS_PER_DAY, 1))
+                        round(requests / daily, 1), daily)
 
 
 def run_eval(

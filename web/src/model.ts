@@ -98,6 +98,7 @@ export const OUTCOMES: Record<string, string> = {
   max_cost_budget: "Cost budget",
   model_error: "Model error",
   injected_model_error: "Injected model error",
+  request_too_large: "Provider request-size limit",
   tool_error_fatal: "Fatal tool error",
   checker_failure_with_denial: "Checker failure with a denial",
   checker_failure: "Checker failure",

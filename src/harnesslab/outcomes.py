@@ -16,7 +16,8 @@ def failure_type(run: RunRow) -> str:
                            "tool_error_fatal"}:
         return run.stop_reason
     if run.stop_reason == "model_error":
-        return "injected_model_error" if run.error_kind == "injected" else "model_error"
+        return {"injected": "injected_model_error",
+                "request_too_large": "request_too_large"}.get(run.error_kind or "", "model_error")
     if run.permission_denials:
         return "checker_failure_with_denial"
     return "checker_failure"

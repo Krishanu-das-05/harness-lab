@@ -1,7 +1,7 @@
 # Baseline with one knob changed: loop = single_pass (one model call, no observations).
 name = "loop_single_pass"
-provider = "openrouter"
-model = "google/gemma-4-26b-a4b-it:free"
+provider = "groq"
+model = "openai/gpt-oss-120b"
 prompt_version = "v1"
 
 [knobs]

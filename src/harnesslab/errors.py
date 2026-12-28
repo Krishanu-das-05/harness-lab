@@ -14,6 +14,9 @@ MODEL_ERROR_KINDS = (
     "injected",
     "local_quota_exhausted",
     "provider_configuration",
+    # The provider refused one request as larger than its per-request token limit. This is
+    # deterministic for a given prompt, so it is a recorded outcome, not a retried infra error.
+    "request_too_large",
 )
 
 

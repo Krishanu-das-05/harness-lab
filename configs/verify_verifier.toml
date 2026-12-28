@@ -1,7 +1,7 @@
 # Baseline with one knob changed: verification = verifier (separate verifier step with feedback).
 name = "verify_verifier"
-provider = "openrouter"
-model = "google/gemma-4-26b-a4b-it:free"
+provider = "groq"
+model = "openai/gpt-oss-120b"
 prompt_version = "v1"
 
 [knobs]

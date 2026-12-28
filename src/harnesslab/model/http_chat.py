@@ -7,6 +7,7 @@ Only the request body is ever recorded; headers (which carry the API key) never 
 from __future__ import annotations
 
 import os
+import re
 import time
 from collections.abc import Callable
 from typing import Any
@@ -18,9 +19,59 @@ from harnesslab.errors import ModelCallError
 from harnesslab.model.parsing import parse_chat_response
 from harnesslab.model.providers import ProviderConfig, check_model_allowed
 from harnesslab.model.tls import make_ssl_context
+from harnesslab.policies.tokens import estimate_tokens
 from harnesslab.types import ModelRequest, ModelResponse, canonical_json
 
 SAFETY_CEILING_S = 300.0
+# Provider account identifiers in error text are not secrets, but they are not ours to publish.
+_ACCOUNT_IDS = re.compile(r"\borg_[A-Za-z0-9]+|(?<=account ')[^']+(?=')")
+_DURATION = re.compile(r"(?:(\d+(?:\.\d+)?)h)?(?:(\d+(?:\.\d+)?)m(?!s))?"
+                       r"(?:(\d+(?:\.\d+)?)s)?(?:(\d+(?:\.\d+)?)ms)?$")
+
+
+def redact_accounts(value: Any) -> Any:
+    if isinstance(value, str):
+        return _ACCOUNT_IDS.sub("[REDACTED]", value)
+    if isinstance(value, dict):
+        return {k: redact_accounts(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [redact_accounts(v) for v in value]
+    return value
+
+
+def parse_duration(text: str | None) -> float | None:
+    """Groq reset headers: '7.66s', '2m59.56s', '450ms'."""
+    match = _DURATION.match(text or "")
+    if not text or not match or not any(match.groups()):
+        return None
+    h, m, s, ms = (float(g) if g else 0.0 for g in match.groups())
+    return h * 3600 + m * 60 + s + ms / 1000
+
+
+class TokenPacer:
+    """Waits for the provider's per-minute token window instead of provoking a 429."""
+
+    def __init__(self, tpm: int, clock: Clock) -> None:
+        self.tpm = tpm
+        self.clock = clock
+        self.remaining: int | None = None
+        self.reset_at = 0.0
+
+    def wait(self, estimate: int) -> None:
+        if not self.tpm or self.remaining is None or estimate <= self.remaining:
+            return
+        gap = self.reset_at - self.clock.monotonic()
+        if gap > 0:
+            self.clock.sleep(min(gap, 60.0))
+
+    def observe(self, resp: httpx.Response) -> None:
+        if not self.tpm:
+            return
+        remaining = resp.headers.get("x-ratelimit-remaining-tokens")
+        reset = parse_duration(resp.headers.get("x-ratelimit-reset-tokens"))
+        if remaining is not None and remaining.isdigit() and reset is not None:
+            self.remaining = int(remaining)
+            self.reset_at = self.clock.monotonic() + reset
 
 
 class RateLimiter:
@@ -79,6 +130,7 @@ class HttpChatClient:
         self.model = model
         self.before_send = before_send
         self.limiter = RateLimiter(provider.rpm, clock or RealClock())
+        self.pacer = TokenPacer(provider.tpm, self.limiter.clock)
         self._client = httpx.Client(
             base_url=provider.base_url,
             verify=make_ssl_context(),
@@ -98,6 +150,7 @@ class HttpChatClient:
     def send(self, req: ModelRequest) -> ModelResponse:
         if req.model != self.model:
             check_model_allowed(self.provider, req.model)
+        self.pacer.wait(estimate_tokens(req.messages, req.tools))
         self.limiter.wait()
         if self.before_send is not None:
             self.before_send()
@@ -107,12 +160,21 @@ class HttpChatClient:
             raise ModelCallError("timeout", type(exc).__name__) from None
         except httpx.TransportError as exc:
             raise ModelCallError("transport_error", type(exc).__name__) from None
+        self.pacer.observe(resp)
         try:
             body = resp.json()
         except ValueError:
             body = None
-        if not isinstance(body, dict):
-            body = None
+        body = redact_accounts(body) if isinstance(body, dict) else None
+        error = body.get("error") if body else None
+        error_text = str(error.get("message", "")) if isinstance(error, dict) else ""
+        if resp.status_code == 413 or (
+            resp.status_code == 429 and "request too large" in error_text.lower()
+        ):
+            raise ModelCallError(
+                "request_too_large", error_text[:300] or "request exceeds provider token limit",
+                http_status=resp.status_code, body=body,
+            )
         if resp.status_code == 429:
             kind = "quota_exhausted" if _is_daily_limit(resp, body) else "rate_limited"
             raise ModelCallError(
