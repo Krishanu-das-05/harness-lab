@@ -8,6 +8,7 @@ the static site and the API can never disagree on shapes. URL -> file: `/api/x/y
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +28,11 @@ def export_static(engine: Engine, plan_path: str | Path, out: str | Path) -> int
     client = TestClient(create_app(engine, settings))
     out = Path(out)
     written = 0
+    # Per-run files are rebuilt from scratch: a run that is no longer certified must not
+    # survive in the published snapshot.
+    stale = out / "api" / "runs"
+    if stale.is_dir() and not stale.is_symlink():
+        shutil.rmtree(stale)
 
     def save(url: str, body: Any | None = None) -> Any:
         nonlocal written
