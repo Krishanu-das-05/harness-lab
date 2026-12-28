@@ -1,0 +1,1 @@
+{"path":"pkg/cli.py","content":"\"\"\"Command line entry point: `python -m pkg.cli`.\"\"\"\n\nfrom pkg.billing import calc_total\n\nDEMO = [(\"widget\", 3, 2.5), (\"gadget\", 1, 10.0)]\n\n\ndef main():\n    print(f\"demo order total: {calc_total(DEMO):.2f}\")\n\n\nif __name__ == \"__main__\":\n    main()\n","truncated":false}

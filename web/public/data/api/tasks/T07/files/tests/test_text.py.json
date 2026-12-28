@@ -1,0 +1,1 @@
+{"path":"tests/test_text.py","content":"from src.text import slugify\n\n\ndef test_lowercase_and_spaces():\n    assert slugify(\"Hello World\") == \"hello-world\"\n\n\ndef test_already_a_slug():\n    assert slugify(\"release-notes\") == \"release-notes\"\n","truncated":false}

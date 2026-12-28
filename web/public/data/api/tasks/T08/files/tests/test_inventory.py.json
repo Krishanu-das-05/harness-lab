@@ -1,0 +1,1 @@
+{"path":"tests/test_inventory.py","content":"from src.inventory import reorder_list\n\nSTOCK = {\"bolts\": 4, \"nuts\": 10, \"washers\": 2, \"screws\": 4}\n\n\ndef test_below_minimum_sorted():\n    assert reorder_list(STOCK, 3) == [\"washers\"]\n\n\ndef test_at_minimum_is_included():\n    assert reorder_list(STOCK, 4) == [\"washers\", \"bolts\", \"screws\"]\n","truncated":false}
