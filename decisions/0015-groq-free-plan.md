@@ -39,8 +39,28 @@ Provider handling, identical for every configuration:
 - **Redaction.** Provider organization/account identifiers in error bodies are redacted
   before anything is recorded or exported.
 
+- **Malformed generations reach the harness.** Groq validates tool calls server-side and
+  answers HTTP 400 (`tool_use_failed`, `output_parse_failed`) when the model's output is
+  not a valid reply or tool call. Other providers return such output, and the executor
+  answers it as an unknown or malformed tool call, for every configuration, so the model can
+  correct itself. The client converts these two 400s into that ordinary tool call (the
+  provider's `failed_generation`; unparseable text becomes `invalid_tool_call` with a parse
+  error) and keeps the original error in the recording under `harness_normalized`. Replay
+  reads the same normalized body. Usage is not reported for refused generations, so token
+  counts are slightly low for runs containing them.
+- **Shared limits.** Request spacing and token pacing are shared by every client for the
+  same provider and model, because the provider counts them per account, not per client.
+
 Daily-token or daily-request 429s stop collection as infrastructure (`quota_exhausted`),
 exactly as before.
+
+### Correction on the first collection day
+
+The first 16 recorded runs (all T01 cells and seven T02 cells, repeat 0) were collected
+before the malformed-generation handling existed. Five T02 runs ended as fatal
+`http_error` 400s that another provider would have returned to the harness. Those
+recordings are tied to the old execution digest and no longer count; the cells are
+collected again with the corrected client. Nothing from them is reported.
 
 ## Consequences
 

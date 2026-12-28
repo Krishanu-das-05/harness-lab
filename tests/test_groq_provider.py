@@ -99,6 +99,52 @@ def test_each_provider_has_its_own_free_plan_ledger(tmp_path):
         provider_budget(base, get_provider("groq"), reserve=100)
 
 
+def malformed(code: str, generation: str) -> dict:
+    return {"error": {"message": "Tool call validation failed", "type": "invalid_request_error",
+                      "code": code, "failed_generation": generation}}
+
+
+def test_rejected_tool_call_reaches_the_harness_as_an_ordinary_tool_call():
+    body = malformed("tool_use_failed", '{"name": "commentary", "arguments": {"answer": "9443"}}')
+    resp = groq_client(lambda r: httpx.Response(400, json=body)).send(request())
+    [call] = resp.tool_calls
+    assert (call.name, call.arguments, call.parse_error) == ("commentary", {"answer": "9443"}, None)
+    assert resp.raw["harness_normalized"]["error"]["code"] == "tool_use_failed"
+
+
+def test_unparseable_output_becomes_a_malformed_tool_call_not_a_fatal_error():
+    body = malformed("output_parse_failed", "We need the effective port. " * 200)
+    resp = groq_client(lambda r: httpx.Response(400, json=body)).send(request())
+    [call] = resp.tool_calls
+    assert call.name == "invalid_tool_call" and call.parse_error
+    assert len(call.raw_arguments) <= 2000
+    assert resp.usage.prompt_tokens == resp.usage.completion_tokens == 0
+
+
+def test_normalized_responses_replay_through_the_shared_parser():
+    from harnesslab.model.parsing import parse_chat_response
+
+    body = malformed("tool_use_failed", '[{"name": "read_file", "arguments": {"path": "a"}}]')
+    live = groq_client(lambda r: httpx.Response(400, json=body)).send(request())
+    replayed = parse_chat_response(live.raw)
+    assert [(c.name, c.arguments) for c in replayed.tool_calls] == [("read_file", {"path": "a"})]
+
+
+def test_other_bad_requests_still_fail_loudly():
+    body = {"error": {"message": "invalid parameter", "code": "invalid_value"}}
+    with pytest.raises(ModelCallError) as exc:
+        groq_client(lambda r: httpx.Response(400, json=body)).send(request())
+    assert exc.value.kind == "http_error"
+
+
+def test_clients_for_one_model_share_its_provider_limits():
+    a = HttpChatClient(get_provider("groq"), "openai/gpt-oss-120b", api_key=FAKE_KEY,
+                       transport=httpx.MockTransport(lambda r: httpx.Response(200)))
+    b = HttpChatClient(get_provider("groq"), "openai/gpt-oss-120b", api_key=FAKE_KEY,
+                       timeout_s=60, transport=httpx.MockTransport(lambda r: httpx.Response(200)))
+    assert a.limiter is b.limiter and a.pacer is b.pacer
+
+
 def test_request_size_refusal_is_labelled_separately_in_the_failure_taxonomy():
     run = RunRow(checker_passed=False, stop_reason="model_error", error_kind="request_too_large",
                  checker_details_json={"subchecks": {}}, permission_denials=0)

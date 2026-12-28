@@ -6,6 +6,7 @@ Only the request body is ever recorded; headers (which carry the API key) never 
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import time
@@ -46,6 +47,64 @@ def parse_duration(text: str | None) -> float | None:
         return None
     h, m, s, ms = (float(g) if g else 0.0 for g in match.groups())
     return h * 3600 + m * 60 + s + ms / 1000
+
+
+# Groq validates tool calls server-side and answers 400 when the model's output is not a
+# valid reply or tool call. Other providers return such output and the executor answers it
+# as a malformed/unknown tool call, for every config. Normalising restores that behaviour.
+MALFORMED_GENERATION_CODES = {"tool_use_failed", "output_parse_failed"}
+MALFORMED_TOOL_NAME = "invalid_tool_call"
+MAX_FAILED_GENERATION_CHARS = 2000
+
+
+def _failed_calls(generation: Any) -> list[dict[str, Any]]:
+    if isinstance(generation, str):
+        try:
+            parsed = json.loads(generation)
+        except json.JSONDecodeError:
+            parsed = None
+        if isinstance(parsed, dict | list):
+            generation = parsed
+    items = generation if isinstance(generation, list) else [generation]
+    calls = []
+    for i, item in enumerate(items):
+        name, args = MALFORMED_TOOL_NAME, item
+        if isinstance(item, dict) and isinstance(item.get("name"), str) and item["name"]:
+            name, args = item["name"], item.get("arguments", item.get("parameters", {}))
+        text = args if isinstance(args, str) else canonical_json(args)
+        calls.append({"id": f"malformed_{i}", "type": "function",
+                      "function": {"name": name[:64],
+                                   "arguments": text[:MAX_FAILED_GENERATION_CHARS]}})
+    return calls
+
+
+def normalize_malformed_generation(status: int, body: dict[str, Any]) -> dict[str, Any] | None:
+    error = body.get("error")
+    if status != 400 or not isinstance(error, dict):
+        return None
+    if error.get("code") not in MALFORMED_GENERATION_CODES:
+        return None
+    return {
+        "choices": [{"index": 0, "finish_reason": "tool_calls", "message": {
+            "role": "assistant", "content": None,
+            "tool_calls": _failed_calls(error.get("failed_generation", "")),
+        }}],
+        # Provider usage is not reported for refused generations; tokens are undercounted.
+        "usage": {"prompt_tokens": 0, "completion_tokens": 0},
+        "harness_normalized": {"http_status": status, "error": error},
+    }
+
+
+_SHARED: dict[tuple[str, str], tuple[RateLimiter, TokenPacer]] = {}
+
+
+def shared_limits(provider: ProviderConfig, model: str) -> tuple[RateLimiter, TokenPacer]:
+    """Provider limits are per account and model, not per client object."""
+    key = (provider.name, model)
+    if key not in _SHARED:
+        clock = RealClock()
+        _SHARED[key] = (RateLimiter(provider.rpm, clock), TokenPacer(provider.tpm, clock))
+    return _SHARED[key]
 
 
 class TokenPacer:
@@ -129,8 +188,11 @@ class HttpChatClient:
         self.provider = provider
         self.model = model
         self.before_send = before_send
-        self.limiter = RateLimiter(provider.rpm, clock or RealClock())
-        self.pacer = TokenPacer(provider.tpm, self.limiter.clock)
+        if clock is None:
+            self.limiter, self.pacer = shared_limits(provider, model)
+        else:
+            self.limiter, self.pacer = RateLimiter(provider.rpm, clock), TokenPacer(provider.tpm,
+                                                                                    clock)
         self._client = httpx.Client(
             base_url=provider.base_url,
             verify=make_ssl_context(),
@@ -166,6 +228,9 @@ class HttpChatClient:
         except ValueError:
             body = None
         body = redact_accounts(body) if isinstance(body, dict) else None
+        if body is not None and (normalized := normalize_malformed_generation(
+                resp.status_code, body)) is not None:
+            return parse_chat_response(normalized)
         error = body.get("error") if body else None
         error_text = str(error.get("message", "")) if isinstance(error, dict) else ""
         if resp.status_code == 413 or (

@@ -79,6 +79,14 @@ distinct `request_too_large` outcome for HTTP 413 refusals of requests over 8,00
 Pre-collection smoke runs (not part of `full-v1`) passed T01, reproduced the T05 full-context
 refusal at the eleventh request, and replayed both recordings identically offline.
 
+On the first collection day, 5 of 7 T02 runs ended on Groq HTTP 400 `tool_use_failed` /
+`output_parse_failed`: the provider refused malformed model output that the harness would
+otherwise answer as an unknown or malformed tool call. That made a provider validation
+quirk look like a fatal model error in every configuration. The client now converts those
+two 400s into the ordinary malformed/unknown tool call (original error kept in the
+recording). The 16 runs from that day are bound to the old execution digest and are not
+counted (ADR-0015).
+
 ## What the experiment can and cannot measure
 
 - **Success is checker-only.** A final answer can fail; a run that exhausts a budget can
