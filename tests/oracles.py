@@ -38,13 +38,13 @@ T07_SOLUTION = (Path(__file__).resolve().parents[1]
 TASK_ORACLES = {
     "T04": script(
         reply(calls=[("read_file", {"path": "logs/app.log"})]),
-        reply(calls=[("read_file", {"path": "logs/app.log", "start_line": 260})]),
+        reply(calls=[("read_file", {"path": "logs/app.log", "start_line": 180})]),
         reply(calls=[("finish", {"answer": "u-90210"})]),
     ),
     "T05": script(
         *[reply(calls=[("read_file", {"path": p}) for p in INVOICES[i:i + 3]])
           for i in (0, 3, 6)],
-        reply(calls=[("finish", {"answer": "18703.66"})]),
+        reply(calls=[("finish", {"answer": "25482.84"})]),
     ),
     "T06": script(
         reply(calls=[("search", {"pattern": "calc_total"})]),

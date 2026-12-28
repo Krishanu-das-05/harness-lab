@@ -99,9 +99,11 @@ counted (ADR-0015).
   compaction target an estimated 6,000-token message budget. Head messages plus one atomic
   call/result unit may exceed that target. Tool schemas and summarizer inputs also cost
   tokens. Do not describe the target as a hard context limit for every strategy.
-  Separately, Groq's free plan refuses any single request above 8,000 tokens; full context
-  on long tasks can end with `request_too_large`. That is a provider limit, not the model's
-  context window, and context findings apply only under it.
+  Separately, Groq's free plan refuses any single request above 8,000 tokens. T04/T05 were
+  resized before collection so that a full read exceeds the 6,000 budget but stays under the
+  limit; the sizing is an offline estimate (ADR-0015), not a guarantee. A run that grows
+  further ends with `request_too_large`. That is a provider limit, not the model's context
+  window, and context findings apply only under it.
 - **Latency includes provider pacing.** Model time includes request spacing and waits for
   the per-minute token window; do not read it as model speed.
 - **Faults are synthetic and ordinal.** T08 fails the first two attempted test executions;

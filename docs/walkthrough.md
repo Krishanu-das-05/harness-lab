@@ -186,9 +186,13 @@ robust. Report injected counts next to success rates.
 
 The evaluation runs `openai/gpt-oss-120b` on Groq's free plan
 ([decisions/0015](../decisions/0015-groq-free-plan.md)). That plan rejects any single request
-over 8,000 tokens. On the long-context tasks (T04, T05), full history can outgrow that limit.
-The run then ends with its own failure type, "Provider request-size limit". Context results
-therefore describe behaviour *under this limit*, not the model's own context window.
+over 8,000 tokens. The long-context tasks (T04, T05) are sized so that reading everything
+with full history exceeds the harness's 6,000-token context budget, so the window and
+compaction have to act, but stays under that limit. The sizes were estimated offline,
+calibrated on recorded Groq token counts, and are guarded by a test. A run that still
+outgrows the limit, for example by re-reading a large chunk, ends with its own failure type,
+"Provider request-size limit". Context results therefore describe behaviour *under this
+limit*, not the model's own context window.
 
 ## What the results can and cannot say
 

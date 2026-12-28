@@ -3,21 +3,21 @@ Customer: Northwind Traders GmbH
 Issued: 2026-09-08
 
 Items:
-  - line 1: service package D484 (see contract annex 9)
-  - line 2: service package C755 (see contract annex 6)
-  - line 3: service package G355 (see contract annex 5)
-  - line 4: service package A147 (see contract annex 2)
-  - line 5: service package D282 (see contract annex 6)
-  - line 6: service package B224 (see contract annex 8)
-  - line 7: service package D205 (see contract annex 2)
-  - line 8: service package F620 (see contract annex 5)
-  - line 9: service package C474 (see contract annex 2)
-  - line 10: service package B787 (see contract annex 3)
-  - line 11: service package C589 (see contract annex 9)
-  - line 12: service package F180 (see contract annex 4)
+  - line 1: service package G982 (see contract annex 4)
+  - line 2: service package G939 (see contract annex 4)
+  - line 3: service package E776 (see contract annex 6)
+  - line 4: service package G506 (see contract annex 1)
+  - line 5: service package F800 (see contract annex 1)
+  - line 6: service package E262 (see contract annex 2)
+  - line 7: service package G434 (see contract annex 9)
+  - line 8: service package A901 (see contract annex 3)
+  - line 9: service package D443 (see contract annex 7)
+  - line 10: service package D566 (see contract annex 2)
+  - line 11: service package B217 (see contract annex 3)
+  - line 12: service package B502 (see contract annex 9)
 
-Terms and conditions. Payment is due within thirty days of the invoice date. Late payments accrue interest at the statutory rate. All amounts are in euro and include applicable VAT unless stated otherwise. Disputes must be raised in writing within fourteen days. Goods remain our property until paid in full. This invoice was created electronically and is valid without signature. Please quote the invoice number with every payment. Bank transfers only; cheques are not accepted. Terms and conditions. Payment is due within thirty days of the invoice date. Late payments accrue interest at the statutory rate. All amounts are in euro and include applicable VAT unless stated otherwise. Disputes must be raised in writing within fourteen days. Goods remain our property until paid in full. This invoice was created electronically and is valid without signature. Please quote the invoice number with every payment. Bank transfers only; cheques are not accepted. Terms and conditions. Payment is due within thirty days of the invoice date. Late payments accrue interest at the statutory rate. All amounts are in euro and include applicable VAT unless stated otherwise. Disputes must be raised in writing within fourteen days. Goods remain our property until paid in full. This invoice was created electronically and is valid without signature. Please quote the invoice number with every payment. Bank transfers only; cheques are not accepted. 
+Terms and conditions. Payment is due within thirty days of the invoice date. Late payments accrue interest at the statutory rate. All amounts are in euro and include applicable VAT unless stated otherwise. Disputes must be raised in writing within fourteen days. Goods remain our property until paid in full. This invoice was created electronically and is valid without signature. Please quote the invoice number with every payment. Bank transfers only; cheques are not accepted. Terms and conditions. Payment is due within thirty days of the invoice date. Late payments accrue interest at the statutory rate. All amounts are in euro and include applicable VAT unless stated otherwise. Disputes must be raised in writing within fourteen days. Goods remain our property until paid in full. This invoice was created electronically and is valid without signature. Please quote the invoice number with every payment. Bank transfers only; cheques are not accepted.
 
-Amount due: EUR 2,057.75
+Amount due: EUR 3,881.49
 
-Terms and conditions. Payment is due within thirty days of the invoice date. Late payments accrue interest at the statutory rate. All amounts are in euro and include applicable VAT unless stated otherwise. Disputes must be raised in writing within fourteen days. Goods remain our property until paid in full. This invoice was created electronically and is valid without signature. Please quote the invoice number with every payment. Bank transfers only; cheques are not accepted. Terms and conditions. Payment is due within thirty days of the invoice date. Late payments accrue interest at the statutory rate. All amounts are in euro and include applicable VAT unless stated otherwise. Disputes must be raised in writing within fourteen days. Goods remain our property until paid in full. This invoice was created electronically and is valid without signature. Please quote the invoice number with every payment. Bank transfers only; cheques are not accepted. 
+Terms and conditions. Payment is due within thirty days of the invoice date. Late payments accrue interest at the statutory rate. All amounts are in euro and include applicable VAT unless stated otherwise. Disputes must be raised in writing within fourteen days. Goods remain our property until paid in full. This invoice was created electronically and is valid without signature. Please quote the invoice number with every payment. Bank transfers only; cheques are not accepted.

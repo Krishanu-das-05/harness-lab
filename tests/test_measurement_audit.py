@@ -28,8 +28,8 @@ from tests.test_loop_invariants import assert_tool_calls_paired
 @pytest.mark.parametrize("task_id,answer", [
     ("T02", "-9443"),
     ("T04", "not-u-90210"),
-    ("T05", "-18703.66"),
-    ("T05", "18703.669"),
+    ("T05", "-25482.84"),
+    ("T05", "25482.849"),
     ("T09", "-0.27.2"),
     ("T10", "-59987.00"),
     ("T10", "159987.00"),
@@ -44,7 +44,7 @@ def test_checkers_reject_wrong_answers_that_contain_the_target(tmp_path, task_id
     assert not task.check(work, answer).passed
 
 
-@pytest.mark.parametrize("answer", ["18703.66", "18,703.66", "18 703.66"])
+@pytest.mark.parametrize("answer", ["25482.84", "25,482.84", "25 482.84"])
 def test_invoice_checker_accepts_unambiguous_thousands_formats(tmp_path, answer):
     task = load_task("T05")
     work = tmp_path / "work"
