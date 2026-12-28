@@ -10,6 +10,7 @@ const EXPLANATIONS: Record<string, string> = {
   max_cost_budget: "The run exceeded its provider-reported cost allowance and did not satisfy the checker.",
   model_error: "A non-quota model error ended execution. The recording retains the error and any recovery attempts.",
   injected_model_error: "A deterministic, deliberately injected model fault ended this real model run. This is not a natural outage.",
+  request_too_large: "The provider refused a request larger than its 8,000-token-per-minute free-plan window. This is a real consequence of how much context the harness sends, under this provider's limit; it is not a statement about the model's own context window.",
   tool_error_fatal: "A tool crashed unexpectedly and execution stopped. Ordinary tool errors instead become observations.",
   checker_failure_with_denial: "The checker failed and at least one tool request was denied. Co-occurrence is not proof that the denial caused the failure.",
   checker_failure: "Execution ended but at least one independent task constraint was not met.",

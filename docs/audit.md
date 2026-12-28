@@ -70,6 +70,23 @@ was excluded, leaving zero final observations. ADR-0014 records the common-model
 and healthy free tool probe before any task-success evidence was collected. All nine
 configurations use the same replacement model; the failed attempt and probe are not results.
 
+That replacement's shared free endpoint was then rate-limited upstream on two consecutive
+attempts (both excluded). ADR-0015 moves all nine configurations to `openai/gpt-oss-120b`
+on Groq's free plan, still before any certified observation. Groq handling is identical for
+every configuration: a separate 95-of-100 daily request ledger, pacing on the provider's
+token-window headers, redaction of provider organization/account identifiers, and a
+distinct `request_too_large` outcome for HTTP 413 refusals of requests over 8,000 tokens.
+Pre-collection smoke runs (not part of `full-v1`) passed T01, reproduced the T05 full-context
+refusal at the eleventh request, and replayed both recordings identically offline.
+
+On the first collection day, 5 of 7 T02 runs ended on Groq HTTP 400 `tool_use_failed` /
+`output_parse_failed`: the provider refused malformed model output that the harness would
+otherwise answer as an unknown or malformed tool call. That made a provider validation
+quirk look like a fatal model error in every configuration. The client now converts those
+two 400s into the ordinary malformed/unknown tool call (original error kept in the
+recording). The 16 runs from that day are bound to the old execution digest and are not
+counted (ADR-0015).
+
 ## What the experiment can and cannot measure
 
 - **Success is checker-only.** A final answer can fail; a run that exhausts a budget can
@@ -82,6 +99,11 @@ configurations use the same replacement model; the failed attempt and probe are 
   compaction target an estimated 6,000-token message budget. Head messages plus one atomic
   call/result unit may exceed that target. Tool schemas and summarizer inputs also cost
   tokens. Do not describe the target as a hard context limit for every strategy.
+  Separately, Groq's free plan refuses any single request above 8,000 tokens; full context
+  on long tasks can end with `request_too_large`. That is a provider limit, not the model's
+  context window, and context findings apply only under it.
+- **Latency includes provider pacing.** Model time includes request spacing and waits for
+  the per-minute token window; do not read it as model speed.
 - **Faults are synthetic and ordinal.** T08 fails the first two attempted test executions;
   T09 fails model attempts two and three. Retrying consumes those ordinals. A one-call
   strategy can avoid an ordinal fault without solving the task. Report injected counts.

@@ -10,6 +10,24 @@ from typing import Any
 
 from harnesslab.errors import ModelCallError
 from harnesslab.model.http_chat import HttpChatClient
+from harnesslab.model.providers import ProviderConfig
+
+
+def ledger_path(base: str | Path, provider: str) -> Path:
+    """One durable ledger per provider: OpenRouter keeps the historical file name."""
+    base = Path(base)
+    if provider == "openrouter":
+        return base
+    return base.with_name(f"{base.stem}-{provider}{base.suffix}")
+
+
+def provider_budget(base: str | Path, provider: ProviderConfig, reserve: int
+                    ) -> DailyRequestBudget:
+    daily = provider.daily_requests
+    if not 0 <= reserve < daily:
+        raise ValueError(f"reserve must be between 0 and {daily - 1}")
+    return DailyRequestBudget(ledger_path(base, provider.name), limit=daily - reserve,
+                              ceiling=daily)
 
 
 def key_info(client: HttpChatClient) -> dict[str, Any]:
@@ -37,10 +55,11 @@ class DailyRequestBudget:
     """
 
     def __init__(
-        self, path: str | Path, limit: int = 45, today: Callable[[], str] | None = None
+        self, path: str | Path, limit: int = 45, today: Callable[[], str] | None = None,
+        ceiling: int = 50,
     ) -> None:
-        if not 1 <= limit <= 50:
-            raise ValueError("daily request cap must be between 1 and 50")
+        if not 1 <= limit <= ceiling:
+            raise ValueError(f"daily request cap must be between 1 and {ceiling}")
         self.path = Path(path)
         self.limit = limit
         self.today = today or (lambda: datetime.now(UTC).date().isoformat())

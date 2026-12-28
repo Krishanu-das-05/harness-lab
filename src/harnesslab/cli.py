@@ -333,15 +333,17 @@ def cmd_tasks(args: argparse.Namespace) -> int:
 
 def _live_backends(reserve: int) -> tuple[Any, Any]:
     """Backend factory (one client per provider/model/timeout) and a quota guard."""
-    from harnesslab.model.quota import DailyRequestBudget
+    from harnesslab.model.quota import provider_budget
     from harnesslab.registry import build_policies
 
-    if not 0 <= reserve < 50:
-        raise ValueError("reserve must be between 0 and 49")
-    budget = DailyRequestBudget(
-        os.environ.get("HARNESS_QUOTA_PATH", "var/request-budget.sqlite3"), limit=50 - reserve
-    )
+    base = os.environ.get("HARNESS_QUOTA_PATH", "var/request-budget.sqlite3")
+    budgets: dict[str, Any] = {}
     clients: dict[tuple[str, str, float], HttpChatClient] = {}
+
+    def budget_for(provider: str) -> Any:
+        if provider not in budgets:
+            budgets[provider] = provider_budget(base, get_provider(provider), reserve)
+        return budgets[provider]
 
     def backend_for(config: Any) -> HttpChatClient:
         timeout = build_policies(config).recovery.timeouts.model_s
@@ -349,15 +351,14 @@ def _live_backends(reserve: int) -> tuple[Any, Any]:
         if key not in clients:
             clients[key] = HttpChatClient(get_provider(config.provider), config.model,
                                           timeout_s=timeout,
-                                          before_send=(budget.acquire if config.provider ==
-                                                       "openrouter" else None))
+                                          before_send=budget_for(config.provider).acquire)
         return clients[key]
 
     def quota_ok(config: Any) -> bool:
-        if config.provider != "openrouter":
-            return True
-        remaining = free_requests_remaining(key_info(backend_for(config)))
-        ok = budget.remaining() > 0 and enough_quota(remaining, 1, reserve)
+        # Groq exposes no read-only quota endpoint; its daily 429s stop the run as infra.
+        remaining = (free_requests_remaining(key_info(backend_for(config)))
+                     if config.provider == "openrouter" else None)
+        ok = budget_for(config.provider).remaining() > 0 and enough_quota(remaining, 1, reserve)
         if not ok:
             print("quota guard: local/provider limit reached; resume after 00:00 UTC")
         return ok
@@ -379,7 +380,7 @@ def cmd_eval(args: argparse.Namespace) -> int:
         e = evals.estimate(engine, plan)
         print(f"{e.cells} cells, {e.runs_done}/{e.runs_total} runs done; ~{e.requests_per_run} "
               f"requests/run -> ~{e.requests_remaining} requests (~{e.days_remaining} days "
-              f"at {evals.FREE_REQUESTS_PER_DAY}/day)")
+              f"at {e.requests_per_day}/day)")
         return 0
     if args.action == "run":
         backend_for, quota_ok = _live_backends(args.reserve)

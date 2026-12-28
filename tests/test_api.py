@@ -207,7 +207,11 @@ def test_static_export_mirrors_the_api(engine, recorded, tmp_path):
                     'baseline_tasks = ["T02"]\n', encoding="utf-8")
     evals.certify(engine, evals.load_plan(plan))
     out = tmp_path / "data"
+    stale = out / "api/runs/0123456789abcdef0123456789abcdef.json"
+    stale.parent.mkdir(parents=True)
+    stale.write_text("{}", encoding="utf-8")
     n = export_static(engine, plan, out)
+    assert not stale.exists(), "a run that is no longer certified must not stay published"
     assert n > 20
     assert (out / f"api/runs/{recorded[0]}.json").is_file()
     assert (out / f"api/runs/{recorded[0]}/timeline.json").is_file()

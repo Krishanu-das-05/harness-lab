@@ -1,8 +1,8 @@
 # Naive ReAct baseline. Every comparison is "baseline + one knob changed".
-# Model pinned by the Oct 27 probe (decisions/0006).
+# Model pinned by the Dec 28 free-tier probe (decisions/0015).
 name = "baseline"
-provider = "openrouter"
-model = "google/gemma-4-26b-a4b-it:free"
+provider = "groq"
+model = "openai/gpt-oss-120b"
 prompt_version = "v1"
 
 [knobs]
